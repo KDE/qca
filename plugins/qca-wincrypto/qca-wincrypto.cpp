@@ -1093,6 +1093,67 @@ QString aesType(int bits, const ModeType &mode)
     return QStringLiteral("aes%1-%2").arg(bits).arg(QLatin1String(mode.name));
 }
 
+QStringList hashFeatures(const WinCryptoProvider *provider)
+{
+    QStringList list;
+    for (const auto &type : hashTypes)
+        list += QLatin1String(type.name);
+    for (const auto &type : sha3Types)
+        if (provider->handle(type.hash))
+            list += QLatin1String(type.name);
+    return list;
+}
+
+QStringList macFeatures()
+{
+    QStringList list;
+    for (const auto &type : hashTypes)
+        list += QStringLiteral("hmac(%1)").arg(QLatin1String(type.name));
+    return list;
+}
+
+QStringList cipherFeatures()
+{
+    QStringList list;
+    for (int bits : aesKeyBits)
+        for (const auto &mode : modeTypes)
+            list += aesType(bits, mode);
+    return list;
+}
+
+class WinCryptoInfoContext : public InfoContext
+{
+public:
+    explicit WinCryptoInfoContext(WinCryptoProvider *provider)
+        : InfoContext(provider)
+        , _provider(provider)
+    {
+    }
+
+    Provider::Context *clone() const override
+    {
+        return new WinCryptoInfoContext(*this);
+    }
+
+    QStringList supportedHashTypes() const override
+    {
+        return hashFeatures(_provider);
+    }
+
+    QStringList supportedCipherTypes() const override
+    {
+        return cipherFeatures();
+    }
+
+    QStringList supportedMACTypes() const override
+    {
+        return macFeatures();
+    }
+
+private:
+    WinCryptoProvider *_provider;
+};
+
 }
 
 QStringList WinCryptoProvider::features() const
@@ -1105,26 +1166,22 @@ QStringList WinCryptoProvider::features() const
     list += QStringLiteral("dtls-srtp");
     list += QStringLiteral("rsa");
     list += QStringLiteral("pkey");
-    for (const auto &type : hashTypes)
-        list += QLatin1String(type.name);
-    for (const auto &type : sha3Types)
-        if (handle(type.hash))
-            list += QLatin1String(type.name);
-    for (const auto &type : hashTypes)
-        list += QStringLiteral("hmac(%1)").arg(QLatin1String(type.name));
+    list += QStringLiteral("info");
+    list += hashFeatures(this);
+    list += macFeatures();
     list += QStringLiteral("pbkdf2(sha1)");
     list += QStringLiteral("pbkdf2(sha256)");
     list += QStringLiteral("pbkdf2(sha384)");
     list += QStringLiteral("pbkdf2(sha512)");
     list += QStringLiteral("hkdf(sha256)");
-    for (int bits : aesKeyBits)
-        for (const auto &mode : modeTypes)
-            list += aesType(bits, mode);
+    list += cipherFeatures();
     return list;
 }
 
 Provider::Context *WinCryptoProvider::createContext(const QString &type)
 {
+    if (type == QLatin1String("info"))
+        return new WinCryptoInfoContext(this);
     if (type == QLatin1String("rsa"))
         return createRSAContext(this);
     if (type == QLatin1String("pkey"))

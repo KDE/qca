@@ -96,6 +96,7 @@ class WinCryptoTest : public QObject
     Q_OBJECT
 private Q_SLOTS:
     void initTestCase();
+    void algorithmEnumeration();
     void gcmStreaming_data();
     void gcmStreaming();
     void gcmEmptyAndInvalidParameters();
@@ -134,6 +135,28 @@ void WinCryptoTest::initTestCase()
     QVERIFY(QCA::isSupported(required, ProviderName));
     QCA::Random random(ProviderName);
     QCOMPARE(random.nextBytes(32).size(), 32);
+}
+
+void WinCryptoTest::algorithmEnumeration()
+{
+    const auto hashes  = QCA::Hash::supportedTypes(ProviderName);
+    const auto ciphers = QCA::Cipher::supportedTypes(ProviderName);
+    const auto macs    = QCA::MessageAuthenticationCode::supportedTypes(ProviderName);
+    QVERIFY(QCA::isSupported("info", ProviderName));
+    QVERIFY(hashes.contains(QStringLiteral("sha256")));
+    QVERIFY(macs.contains(QStringLiteral("hmac(sha256)")));
+    const auto legacyCipher = QCA::Cipher::withAlgorithms(
+        QStringLiteral("aes128"), QCA::Cipher::GCM, QCA::Cipher::NoPadding);
+    QVERIFY(ciphers.contains(legacyCipher));
+    QVERIFY(QCA::Cipher::supportedTypes().contains(legacyCipher));
+    for (int bits : {128, 192, 256})
+        for (const auto *mode : {"ecb", "cbc", "cbc-pkcs7", "cfb", "ofb", "ctr", "gcm"})
+            QVERIFY(ciphers.contains(QStringLiteral("aes%1-%2").arg(bits).arg(QLatin1String(mode))));
+    for (const auto *type : {"sha3_256", "sha3_384", "sha3_512"})
+        QCOMPARE(hashes.contains(QLatin1String(type)), QCA::isSupported(type, ProviderName));
+    for (const auto &types : {hashes, ciphers, macs})
+        for (const auto &type : types)
+            QVERIFY(QCA::isSupported(QStringList {type}, ProviderName));
 }
 
 void WinCryptoTest::gcmStreaming_data()
