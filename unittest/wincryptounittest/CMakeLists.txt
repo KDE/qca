@@ -1,4 +1,6 @@
-add_executable(wincryptounittest wincryptounittest.cpp ../../plugins/qca-wincrypto/aesmodes.cpp)
+add_executable(wincryptounittest wincryptounittest.cpp ../../plugins/qca-wincrypto/aesmodes.cpp
+  ../../plugins/qca-wincrypto/dsa.cpp)
+target_link_libraries(wincryptounittest bcrypt)
 target_include_directories(wincryptounittest PRIVATE ../../plugins/qca-wincrypto)
 target_link_qca_test_libraries(wincryptounittest)
 add_dependencies(wincryptounittest qca-wincrypto)

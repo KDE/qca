@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "aesmodes.h"
+#include "dsa.h"
 #include <QElapsedTimer>
 #include <QMessageAuthenticationCode>
 #include <QTest>
@@ -97,6 +98,7 @@ class WinCryptoTest : public QObject
 private Q_SLOTS:
     void initTestCase();
     void algorithmEnumeration();
+    void dsaKeyOperations();
     void gcmStreaming_data();
     void gcmStreaming();
     void gcmEmptyAndInvalidParameters();
@@ -157,6 +159,68 @@ void WinCryptoTest::algorithmEnumeration()
     for (const auto &types : {hashes, ciphers, macs})
         for (const auto &type : types)
             QVERIFY(QCA::isSupported(QStringList {type}, ProviderName));
+}
+
+void WinCryptoTest::dsaKeyOperations()
+{
+    using wincryptoQCAPlugin::DsaKey;
+    // The DSA_1024 group specified by the existing QCA API (JCE).
+    const auto p = QByteArray::fromHex(
+        "FD7F53811D75122952DF4A9C2EECE4E7F611B7523CEF4400C31E3F80B6512669"
+        "455D402251FB593D8D58FABFC5F5BA30F6CB9B556CD7813B801D346FF26660B7"
+        "6B9950A5A49F9FE8047B1022C24FBBA9D7FEB7C61BF83B57E7C6A8A6150F04FB"
+        "83F6D3C51EC3023554135A169132F675F3AE2B61D72AEFF22203199DD14801C7");
+    const auto q = QByteArray::fromHex("9760508F15230BCCB292B982A2EB840BF0581CF5");
+    const auto g = QByteArray::fromHex(
+        "F7E1A085D69B3DDECBBCAB5C36B857B97994AFBBFA3AEA82F9574C0B3D078267"
+        "5159578EBAD4594FE67107108180B449167123E84C281613B7CF09328CC8A6E1"
+        "3C167A8B547C8D28E0A3AE1E2BB3A675916EA37F0BFA213562F1FB627A01243B"
+        "CCA4F1BEA8519089A883DFE15AE59F06928B665E807B552564014C3BFECF492A");
+    const auto seed = QByteArray::fromHex("8D5155894229D5E689EE01E6018A237E2CAE64CD");
+    QCOMPARE(p.size(), 128);
+    QCOMPARE(q.size(), 20);
+    QCOMPARE(g.size(), 128);
+    BCRYPT_DSA_PARAMETER_HEADER header {};
+    header.cbLength = sizeof(header) + p.size() + g.size();
+    header.dwMagic = BCRYPT_DSA_PARAMETERS_MAGIC;
+    header.cbKeyLength = 128;
+    header.Count[3] = 92;
+    std::memcpy(header.Seed, seed.constData(), sizeof(header.Seed));
+    std::memcpy(header.q, q.constData(), sizeof(header.q));
+    QByteArray parameters(reinterpret_cast<const char *>(&header), sizeof(header));
+    parameters += p;
+    parameters += g;
+    auto key = DsaKey::generate(parameters);
+    QVERIFY(key);
+    const auto pub = key->exportBlob(false);
+    const auto priv = key->exportBlob(true);
+    QCOMPARE(pub.size(), int(sizeof(BCRYPT_DSA_KEY_BLOB)) + 3 * 128);
+    QCOMPARE(priv.size(), pub.size() + 20);
+    BCRYPT_DSA_KEY_BLOB publicHeader {};
+    std::memcpy(&publicHeader, pub.constData(), sizeof(publicHeader));
+    QCOMPARE(QByteArray(reinterpret_cast<const char *>(publicHeader.q), sizeof(publicHeader.q)), q);
+    QCOMPARE(QByteArray(pub.constData() + sizeof(publicHeader), 128), p);
+    QCOMPARE(QByteArray(pub.constData() + sizeof(publicHeader) + 128, 128), g);
+    auto publicKey = DsaKey::importBlob(pub, false);
+    auto privateKey = DsaKey::importBlob(priv, true);
+    QVERIFY(publicKey);
+    QVERIFY(privateKey);
+    QVERIFY(publicKey->exportBlob(true).isEmpty());
+    key.reset();
+    const QCA::SecureArray digest(20, 'd');
+    auto signature = privateKey->signDigest(digest);
+    QCOMPARE(signature.size(), 40);
+    QVERIFY(publicKey->verifyDigest(digest, signature));
+    QVERIFY(publicKey->signDigest(digest).isEmpty());
+    QVERIFY(privateKey->signDigest(QCA::SecureArray(19)).isEmpty());
+    QVERIFY(!publicKey->verifyDigest(QCA::SecureArray(20, 'e'), signature));
+    signature[0] = char(signature.at(0) ^ 1);
+    QVERIFY(!publicKey->verifyDigest(digest, signature));
+    QVERIFY(!DsaKey::importBlob(pub, true));
+    auto truncated = priv;
+    truncated.resize(priv.size() - 1);
+    QVERIFY(!DsaKey::importBlob(truncated, true));
+    QVERIFY(!DsaKey::generate(parameters.left(parameters.size() - 1)));
 }
 
 void WinCryptoTest::gcmStreaming_data()

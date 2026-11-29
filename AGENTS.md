@@ -21,6 +21,34 @@ algorithms, protocols and QCA API contracts for any compatible caller.
 
 ## Implementation and verification
 
+Security of sensitive data and performance of operations that need it are the
+primary implementation goals. Maintain clear architecture and document provider
+contracts, assumptions and limits.
+
+- Prefer native operating-system cryptographic APIs wherever they implement the
+  required contract. Do not replace working native primitives with portable code.
+- Where native support is insufficient, keep portable implementations reusable
+  by providers as independent, internal static-library targets. Each provider
+  must explicitly select only the missing primitives or modes it needs; do not
+  link a monolithic fallback library or rely on dead-code elimination. Avoid
+  provider-to-provider dependencies and new mandatory runtime libraries.
+- Keep secrets in protected, wiping storage throughout their lifetime, including
+  temporary conversions, reallocations, cross-thread handoff and native API
+  buffers. Avoid unnecessary copies, plaintext logs and persistent storage.
+  Wipe sensitive material on success, failure, cancellation and destruction
+  using a non-elidable mechanism. Document guarantees that depend on the OS,
+  caller or remote endpoint; do not claim local memory protection controls
+  remote copies or that best-effort page locking guarantees no paging.
+- Preserve authentication and confidentiality across transport and storage
+  boundaries; never expose unauthenticated plaintext where the API promises
+  authenticated output. Fail closed on invalid inputs, native errors and
+  unsupported modes.
+- Prefer native acceleration, bounded allocations and incremental processing.
+  Measure relevant hot paths and bulk operations when changing their
+  implementation. Do not sacrifice cryptographic security or side-channel
+  resistance for speed.
+
+
 - Do not introduce application-specific behavior or special cases. Add a
   reusable capability or fix the relevant library/provider contract instead.
 - Document partial provider support explicitly. A key type or protocol feature
