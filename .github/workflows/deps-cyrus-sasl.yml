@@ -19,270 +19,54 @@ on:
 permissions:
   contents: write
 
-concurrency:
-  group: cyrus-sasl-dependency-bundles
-  cancel-in-progress: false
-
 env:
-  CYRUS_VERSION: 2.1.28
-  CYRUS_REVISION: r8
-  CYRUS_REPOSITORY: Ri0n/cyrus-sasl
-  CYRUS_COMMIT: a7896bf34304d726c1b81f153a1e2e165f1bdc13
-  OPENSSL_VERSION: 3.5.2
-  ANDROID_NDK_VERSION: r27c
-  ANDROID_API: 28
+  CYRUS_TAG: deps-cyrus-sasl-2.1.28-r8
 
 jobs:
-  prepare:
+  inspect:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
-      tag: ${{ steps.vars.outputs.tag }}
-      matrix: ${{ steps.matrix.outputs.matrix }}
+      ready: ${{ steps.inspect.outputs.ready }}
     steps:
       - uses: actions/checkout@v5
-      - id: vars
-        shell: bash
-        run: echo "tag=deps-cyrus-sasl-${CYRUS_VERSION}-${CYRUS_REVISION}" >> "$GITHUB_OUTPUT"
-      - id: matrix
+      - name: Check published dependency bundles
+        id: inspect
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           INCLUDE_ANDROID_X86: ${{ inputs.include_android_x86 }}
         run: |
           set -euo pipefail
-          matrix=$(cat <<'JSON'
-          [
-            {"os":"windows-latest","platform":"windows-x64","kind":"windows"},
-            {"os":"macos-15","platform":"macos-arm64","kind":"unix"},
-            {"os":"macos-15-intel","platform":"macos-x86_64","kind":"unix"},
-            {"os":"ubuntu-latest","platform":"android-arm64-v8a","kind":"android","abi":"arm64-v8a","host":"aarch64-linux-android","clang":"aarch64-linux-android","openssl_target":"android-arm64"},
-            {"os":"ubuntu-latest","platform":"android-x86_64","kind":"android","abi":"x86_64","host":"x86_64-linux-android","clang":"x86_64-linux-android","openssl_target":"android-x86_64"}
-          ]
-          JSON
-          )
-          if [[ "${INCLUDE_ANDROID_X86:-true}" == true ]]; then
-            matrix=$(jq -c '. + [{"os":"ubuntu-latest","platform":"android-x86","kind":"android","abi":"x86","host":"i686-linux-android","clang":"i686-linux-android","openssl_target":"android-x86"}]' <<< "$matrix")
-          fi
-          echo "matrix={\"include\":$(jq -c . <<< "$matrix")}" >> "$GITHUB_OUTPUT"
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.vars.outputs.tag }}
-        run: |
-          gh release view "$TAG" --repo '${{ github.repository }}' >/dev/null 2>&1 || \
-            gh release create "$TAG" --repo '${{ github.repository }}' --title "$TAG" --notes "Static Cyrus SASL dependency bundles for QCA3." --prerelease
+          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" "$INCLUDE_ANDROID_X86")
+          echo "$status"
+          echo "ready=$(jq -r '.missing | length == 0' <<< "$status")" >> "$GITHUB_OUTPUT"
 
-  build:
-    needs: prepare
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
-    runs-on: ${{ matrix.os }}
+  build_missing:
+    needs: inspect
+    if: needs.inspect.outputs.ready == 'false'
+    uses: ./.github/workflows/build-cyrus-sasl-bundles.yml
+    with:
+      include_android_x86: ${{ inputs.include_android_x86 }}
+    permissions:
+      contents: write
+
+  verify:
+    needs: [inspect, build_missing]
+    if: needs.inspect.outputs.ready == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v5
-      - name: Compute asset name
-        id: asset
-        shell: bash
-        run: echo "name=cyrus-sasl-${CYRUS_VERSION}-${CYRUS_REVISION}-${{ matrix.platform }}.tar.gz" >> "$GITHUB_OUTPUT"
-      - name: Check existing release asset
-        id: existing
+      - name: Verify all requested bundles were published
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          ASSET: ${{ steps.asset.outputs.name }}
+          INCLUDE_ANDROID_X86: ${{ inputs.include_android_x86 }}
         run: |
-          if gh release view "$TAG" --repo '${{ github.repository }}' --json assets --jq '.assets[].name' | grep -Fxq "$ASSET"; then
-            echo "skip=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "skip=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Install macOS source-build dependencies
-        if: steps.existing.outputs.skip != 'true' && matrix.kind == 'unix'
-        shell: bash
-        run: |
-          brew install autoconf automake libtool openssl@3
-          echo "$(brew --prefix libtool)/libexec/gnubin" >> "$GITHUB_PATH"
-
-      - name: Install Android source-build dependencies
-        if: steps.existing.outputs.skip != 'true' && matrix.kind == 'android'
-        shell: bash
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y autoconf automake libtool make perl patch
-
-      - name: Prepare pinned Cyrus SASL fork
-        if: steps.existing.outputs.skip != 'true'
-        shell: bash
-        run: |
-          if [[ '${{ matrix.kind }}' == windows ]]; then
-            .github/scripts/prepare-cyrus-source.sh "$CYRUS_VERSION"
-          else
-            .github/scripts/prepare-cyrus-source.sh "$CYRUS_VERSION" --autoreconf
-          fi
-
-      - name: Set up MSVC environment
-        if: steps.existing.outputs.skip != 'true' && matrix.kind == 'windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
-      - name: Build Windows static Cyrus SASL
-        if: steps.existing.outputs.skip != 'true' && matrix.kind == 'windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          python packaging/cyrus-sasl/patch-windows-static.py "cyrus-sasl-$env:CYRUS_VERSION"
-          cd "cyrus-sasl-$env:CYRUS_VERSION"
-          Push-Location lib
-          nmake /f NTMakefile STATIC=no STATIC_BUNDLE=1 SASL_CRYPTO=cng CODEGEN=/MD CFG=Release
-          Pop-Location
-          New-Item -ItemType Directory -Force ../bundle/include/sasl, ../bundle/lib | Out-Null
-          Copy-Item include\*.h ../bundle/include/sasl/
-          Copy-Item lib\libsasl2-static.lib ../bundle/lib/
-
-      - name: Build macOS static Cyrus SASL
-        if: steps.existing.outputs.skip != 'true' && matrix.kind == 'unix'
-        shell: bash
-        run: |
-          export CPPFLAGS="-I$(brew --prefix openssl@3)/include"
-          export LDFLAGS="-L$(brew --prefix openssl@3)/lib"
-          export LIBS="-lcrypto"
-          .github/scripts/build-cyrus-unix.sh "cyrus-sasl-${CYRUS_VERSION}" "$PWD/bundle"
-
-      - name: Set up Android NDK
-        if: steps.existing.outputs.skip != 'true' && matrix.kind == 'android'
-        id: setup-ndk
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: ${{ env.ANDROID_NDK_VERSION }}
-
-      - name: Prepare Android toolchain and OpenSSL
-        if: steps.existing.outputs.skip != 'true' && matrix.kind == 'android'
-        shell: bash
-        env:
-          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          curl -L --fail --retry 3 -o openssl.tar.gz \
-            "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz"
-          tar -xzf openssl.tar.gz
-          toolchain="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export PATH="$toolchain:$PATH"
-          pushd "openssl-${OPENSSL_VERSION}"
-          ./Configure "${{ matrix.openssl_target }}" -D__ANDROID_API__="${ANDROID_API}" shared no-tests \
-            --prefix="$PWD/../android-openssl"
-          make -j2
-          make install_sw
-          popd
-          # Cyrus is static, but OpenSSL is deliberately a final-link/runtime
-          # dependency of qca-cyrus-sasl.  Do not leave static OpenSSL archives
-          # in this private sysroot: -lcrypto must resolve to the shared library.
-          rm -f android-openssl/lib/libcrypto.a android-openssl/lib/libssl.a
-          test -e android-openssl/lib/libcrypto.so
-
-      - name: Build Android static Cyrus SASL
-        if: steps.existing.outputs.skip != 'true' && matrix.kind == 'android'
-        shell: bash
-        env:
-          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          toolchain="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export PATH="$toolchain:$PATH"
-          export CC="${{ matrix.clang }}${ANDROID_API}-clang"
-          export CC_FOR_BUILD=cc
-          export AR=llvm-ar
-          export RANLIB=llvm-ranlib
-          export STRIP=llvm-strip
-          export CPPFLAGS="-I$PWD/android-openssl/include"
-          export LDFLAGS="-L$PWD/android-openssl/lib"
-          export LIBS="-lcrypto -ldl"
-          .github/scripts/build-cyrus-unix.sh "cyrus-sasl-${CYRUS_VERSION}" "$PWD/bundle" "${{ matrix.host }}"
-
-      - name: Verify Windows mechanisms
-        if: steps.existing.outputs.skip != 'true' && matrix.kind == 'windows'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $PSNativeCommandUseErrorActionPreference = $true
-          cl /nologo /MD /DWIN32 /DLIBSASL_EXPORTS /I bundle\include .github\scripts\verify-cyrus.c `
-            bundle\lib\libsasl2-static.lib `
-            bcrypt.lib ws2_32.lib advapi32.lib /Fe:verify-cyrus.exe
-          .\verify-cyrus.exe
-          $deps = (dumpbin /DEPENDENTS verify-cyrus.exe) | Out-String
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect Cyrus SASL dependencies' }
-          if ($deps -match '(?i)(libcrypto|libssl|libsasl|sasl2).*\.dll') {
-            throw 'Native static Cyrus SASL unexpectedly imports a crypto or SASL DLL'
-          }
-
-      - name: Verify macOS mechanisms
-        if: steps.existing.outputs.skip != 'true' && matrix.kind == 'unix'
-        shell: bash
-        run: |
-          cc .github/scripts/verify-cyrus.c -Ibundle/include bundle/lib/libsasl2.a \
-            -L"$(brew --prefix openssl@3)/lib" -lcrypto -o verify-cyrus
-          ./verify-cyrus
-
-      - name: Verify Android static archive links
-        if: steps.existing.outputs.skip != 'true' && matrix.kind == 'android'
-        shell: bash
-        env:
-          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          toolchain="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export PATH="$toolchain:$PATH"
-          "${{ matrix.clang }}${ANDROID_API}-clang" .github/scripts/verify-cyrus.c \
-            -Ibundle/include bundle/lib/libsasl2.a -Landroid-openssl/lib \
-            -lcrypto -ldl -o verify-cyrus-android
-          llvm-readelf -d verify-cyrus-android > verify-cyrus.dynamic.txt
-          if ! grep -Eq 'NEEDED.*libcrypto' verify-cyrus.dynamic.txt; then
-            echo 'Android Cyrus verification did not link against shared libcrypto' >&2
-            exit 1
-          fi
-          llvm-nm bundle/lib/libsasl2.a > cyrus-symbols.txt
-          for symbol in plain_client_plug_init scram_client_plug_init; do
-            if ! grep -Eq "[[:space:]]${symbol}$" cyrus-symbols.txt; then
-              echo "Android Cyrus archive is missing ${symbol}" >&2
-              exit 1
-            fi
-          done
-
-      - name: Add Cyrus SASL license
-        if: steps.existing.outputs.skip != 'true'
-        shell: bash
-        run: |
-          mkdir -p bundle/licenses
-          cp "cyrus-sasl-${CYRUS_VERSION}/COPYING" bundle/licenses/COPYING
-
-      - name: Record bundle metadata
-        if: steps.existing.outputs.skip != 'true'
-        shell: bash
-        run: |
-          pic=yes
-          [[ '${{ matrix.kind }}' == windows ]] && pic=n/a
-          cat > bundle/qca-cyrus-sasl-bundle.txt <<META
-          cyrus-sasl=${CYRUS_VERSION}
-          revision=${CYRUS_REVISION}
-          source-repository=${CYRUS_REPOSITORY}
-          source-commit=${CYRUS_COMMIT}
-          platform=${{ matrix.platform }}
-          mechanisms=PLAIN,SCRAM
-          crypto-backend=${{ matrix.kind == 'windows' && 'cng' || 'openssl' }}
-          linkage=static
-          pic=$pic
-          META
-
-      - name: Pack dependency bundle
-        if: steps.existing.outputs.skip != 'true'
-        shell: bash
-        env:
-          ASSET: ${{ steps.asset.outputs.name }}
-        run: tar -czf "$ASSET" -C bundle .
-
-      - name: Publish dependency bundle
-        if: steps.existing.outputs.skip != 'true'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.prepare.outputs.tag }}
-          ASSET: ${{ steps.asset.outputs.name }}
-        run: gh release upload "$TAG" "$ASSET" --repo '${{ github.repository }}'
+          set -euo pipefail
+          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" "$INCLUDE_ANDROID_X86")
+          echo "$status"
+          jq -e '.release_exists and (.missing | length == 0)' <<< "$status"

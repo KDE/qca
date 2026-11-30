@@ -24,6 +24,9 @@ jobs:
       - name: Verify locked Qt version
         shell: bash
         run: test -n "${{ steps.qt.outputs.qt_version }}"
+      - name: Test Cyrus bundle preflight
+        shell: bash
+        run: bash .github/scripts/test-cyrus-bundle-status.sh
 
   ensure_cyrus_bundles:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
@@ -39,32 +42,19 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v5
       - name: Verify prebuilt Cyrus SASL dependency bundles
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          expected=(
-            "cyrus-sasl-${CYRUS_VERSION}-${CYRUS_REVISION}-windows-x64.tar.gz"
-            "cyrus-sasl-${CYRUS_VERSION}-${CYRUS_REVISION}-macos-arm64.tar.gz"
-            "cyrus-sasl-${CYRUS_VERSION}-${CYRUS_REVISION}-macos-x86_64.tar.gz"
-            "cyrus-sasl-${CYRUS_VERSION}-${CYRUS_REVISION}-android-arm64-v8a.tar.gz"
-            "cyrus-sasl-${CYRUS_VERSION}-${CYRUS_REVISION}-android-x86_64.tar.gz"
-          )
-          if ! gh release view "$CYRUS_TAG" --repo '${{ github.repository }}' >/dev/null 2>&1; then
-            echo "::error::Required dependency release '$CYRUS_TAG' does not exist yet. Merge/run CI on the trusted branch once so it can bootstrap the dependency bundles."
+          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" false)
+          echo "$status"
+          if ! jq -e '.release_exists and (.missing | length == 0)' <<< "$status" >/dev/null; then
+            echo "::error::Required Cyrus SASL dependency bundles are missing. Run CI on a trusted branch to bootstrap them."
             exit 1
           fi
-          assets=$(gh release view "$CYRUS_TAG" --repo '${{ github.repository }}' --json assets --jq '.assets[].name')
-          missing=0
-          for asset in "${expected[@]}"; do
-            if ! grep -Fxq "$asset" <<<"$assets"; then
-              echo "::error::Missing Cyrus SASL dependency asset: $asset"
-              missing=1
-            fi
-          done
-          exit "$missing"
 
   cyrus_ready:
     if: always()
