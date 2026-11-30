@@ -66,6 +66,13 @@ public:
     BigInteger y() const override;
     BigInteger x() const override;
 
+private:
+    enum class RawOperation { None, Sign, Verify, Invalid };
+    RawOperation rawOperation = RawOperation::None;
+    SecureArray rawInput;
+    void clearRaw();
+    bool rawDomainSupported() const;
+
 private Q_SLOTS:
     void km_finished();
 };

@@ -101,6 +101,7 @@ private Q_SLOTS:
     void algorithmEnumeration();
     void dsaKeyOperations();
     void dsaPublicApi();
+    void rawDsa();
     void gcmStreaming_data();
     void gcmStreaming();
     void gcmEmptyAndInvalidParameters();
@@ -276,6 +277,71 @@ void WinCryptoTest::dsaPublicApi()
     generator.createDSA(group, ProviderName);
     QTRY_COMPARE(done.size(), 1);
     QVERIFY(!generator.key().isNull());
+}
+
+void WinCryptoTest::rawDsa()
+{
+    const auto provider = ProviderName;
+    QVERIFY(QCA::isSupported("dsa-raw", provider));
+    QCA::KeyGenerator generator;
+    const auto group = generator.createDLGroup(QCA::DSA_1024, provider);
+    QVERIFY(!group.isNull());
+    const QCA::SignatureAlgorithm raw {QCA::SignatureScheme::DSA, QCA::SignatureDigest::None};
+    const auto digest = QCA::SecureArray(QByteArray::fromHex("00112233445566778899aabbccddeeff00112233"));
+    // Independently computed DSA signature in the standard JCE group.
+    // The fixed test exponent and nonce are not used for generated keys.
+    const QCA::BigInteger y(QCA::SecureArray(QByteArray::fromHex(
+        "047ec191a2e84060467a988f58793050f4e2a8503fc40e713b96c50032496b917"
+        "a4b91f3b896f90aea52a37eb9d644f09a9b49b3291e8029d21a1f41134cc9928"
+        "40169587688317530d492e312bafa74a9f3421ee7b868af3080289ce7e1d9f450"
+        "6e990b02364d8789e039a2056b6e3a79ae751424c8de29bff8ced2894987d4")));
+    const auto known = QByteArray::fromHex(
+        "5efc0cc619eb450149884dab211beba0208f66478461c54ce5298631426d3e54475f75f866f02692");
+    QCA::DSAPublicKey verifier(group, y, provider);
+    QVERIFY(!verifier.isNull());
+    QVERIFY(verifier.verifyMessage(digest, known, raw));
+    QVERIFY(!verifier.verifyMessage(digest, known, QCA::EMSA1_SHA1));
+    QVERIFY(!verifier.verifyMessage(QCA::SecureArray(19), known, raw));
+    QVERIFY(!verifier.verifyMessage(QCA::SecureArray(21), known, raw));
+    auto signer = generator.createDSA(group, provider);
+    QVERIFY(!signer.isNull());
+    auto pub = signer.toPublicKey();
+    for (const auto format : {QCA::IEEE_1363, QCA::DERSequence}) {
+        signer.startSign(raw, format);
+        signer.update(QCA::SecureArray(digest.toByteArray().left(7)));
+        signer.update(QCA::SecureArray(digest.toByteArray().mid(7)));
+        const auto sig = signer.signature();
+        QVERIFY(!sig.isEmpty());
+        QVERIFY(pub.verifyMessage(digest, sig, raw, format));
+        QVERIFY(!pub.verifyMessage(QCA::SecureArray(20, 'x'), sig, raw, format));
+        QVERIFY(!pub.verifyMessage(digest, sig, QCA::EMSA1_SHA1, format));
+        QVERIFY(signer.signMessage(QCA::SecureArray(19), raw, format).isEmpty());
+        signer.startSign(raw, format);
+        signer.update(QCA::SecureArray(21));
+        signer.update(digest);
+        QVERIFY(signer.signature().isEmpty());
+    }
+    // The Qt5 Windows job builds both providers. Native-only jobs still
+    // exercise the independent fixture above without an OpenSSL dependency.
+    const QString openssl = QStringLiteral("qca-ossl");
+    if (QCA::findProvider(openssl)) {
+        QVERIFY(QCA::isSupported("dsa-raw", openssl));
+        auto nativeKey = signer.toDSA();
+        QCA::DSAPublicKey opensslPublic(group, nativeKey.y(), openssl);
+        QCA::DSAPrivateKey opensslPrivate(group, nativeKey.y(), nativeKey.x(), openssl);
+        QVERIFY(!opensslPublic.isNull());
+        QVERIFY(!opensslPrivate.isNull());
+        QCOMPARE(opensslPublic.provider()->name(), openssl);
+        QCOMPARE(opensslPrivate.provider()->name(), openssl);
+        for (const auto format : {QCA::IEEE_1363, QCA::DERSequence}) {
+            const auto nativeSignature = signer.signMessage(digest, raw, format);
+            QVERIFY(!nativeSignature.isEmpty());
+            QVERIFY(opensslPublic.verifyMessage(digest, nativeSignature, raw, format));
+            const auto peerSignature = opensslPrivate.signMessage(digest, raw, format);
+            QVERIFY(!peerSignature.isEmpty());
+            QVERIFY(pub.verifyMessage(digest, peerSignature, raw, format));
+        }
+    }
 }
 
 void WinCryptoTest::gcmStreaming_data()

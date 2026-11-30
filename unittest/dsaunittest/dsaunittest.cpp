@@ -38,6 +38,7 @@ private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
     void testdsa();
+    void rawDsa();
 
 private:
     QCA::Initializer *m_init;
@@ -51,6 +52,52 @@ void DSAUnitTest::initTestCase()
 void DSAUnitTest::cleanupTestCase()
 {
     delete m_init;
+}
+
+void DSAUnitTest::rawDsa()
+{
+    const QString provider = QStringLiteral("qca-ossl");
+    if (!QCA::findProvider(provider))
+        QSKIP("OpenSSL provider is not built");
+    QVERIFY(QCA::isSupported("dsa-raw", provider));
+    QCA::KeyGenerator generator;
+    const auto group = generator.createDLGroup(QCA::DSA_1024, provider);
+    QVERIFY(!group.isNull());
+    const QCA::SignatureAlgorithm raw {QCA::SignatureScheme::DSA, QCA::SignatureDigest::None};
+    const auto digest = QCA::SecureArray(QByteArray::fromHex("00112233445566778899aabbccddeeff00112233"));
+    // Independently computed DSA signature in the standard JCE group.
+    // The fixed test exponent and nonce are not used for generated keys.
+    const QCA::BigInteger y(QCA::SecureArray(QByteArray::fromHex(
+        "047ec191a2e84060467a988f58793050f4e2a8503fc40e713b96c50032496b917"
+        "a4b91f3b896f90aea52a37eb9d644f09a9b49b3291e8029d21a1f41134cc9928"
+        "40169587688317530d492e312bafa74a9f3421ee7b868af3080289ce7e1d9f450"
+        "6e990b02364d8789e039a2056b6e3a79ae751424c8de29bff8ced2894987d4")));
+    const auto known = QByteArray::fromHex(
+        "5efc0cc619eb450149884dab211beba0208f66478461c54ce5298631426d3e54475f75f866f02692");
+    QCA::DSAPublicKey verifier(group, y, provider);
+    QVERIFY(!verifier.isNull());
+    QVERIFY(verifier.verifyMessage(digest, known, raw));
+    QVERIFY(!verifier.verifyMessage(digest, known, QCA::EMSA1_SHA1));
+    QVERIFY(!verifier.verifyMessage(QCA::SecureArray(19), known, raw));
+    QVERIFY(!verifier.verifyMessage(QCA::SecureArray(21), known, raw));
+    auto signer = generator.createDSA(group, provider);
+    QVERIFY(!signer.isNull());
+    auto pub = signer.toPublicKey();
+    for (const auto format : {QCA::IEEE_1363, QCA::DERSequence}) {
+        signer.startSign(raw, format);
+        signer.update(QCA::SecureArray(digest.toByteArray().left(7)));
+        signer.update(QCA::SecureArray(digest.toByteArray().mid(7)));
+        const auto sig = signer.signature();
+        QVERIFY(!sig.isEmpty());
+        QVERIFY(pub.verifyMessage(digest, sig, raw, format));
+        QVERIFY(!pub.verifyMessage(QCA::SecureArray(20, 'x'), sig, raw, format));
+        QVERIFY(!pub.verifyMessage(digest, sig, QCA::EMSA1_SHA1, format));
+        QVERIFY(signer.signMessage(QCA::SecureArray(19), raw, format).isEmpty());
+        signer.startSign(raw, format);
+        signer.update(QCA::SecureArray(21));
+        signer.update(digest);
+        QVERIFY(signer.signature().isEmpty());
+    }
 }
 
 void DSAUnitTest::testdsa()

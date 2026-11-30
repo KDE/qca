@@ -321,6 +321,7 @@ bool DSAKey::canExport() const
 
 void DSAKey::convertToPublic()
 {
+    clearRaw();
     if (!sec)
         return;
 
@@ -338,10 +339,30 @@ int DSAKey::bits() const
     return EVP_PKEY_bits(evp.pkey);
 }
 
+void DSAKey::clearRaw()
+{
+    rawInput.clear();
+    rawOperation = RawOperation::None;
+}
+
+bool DSAKey::rawDomainSupported() const
+{
+    if (isNull())
+        return false;
+    const auto q = domain().q().toArray();
+    return q.size() == 21 && q[0] == 0 && (static_cast<unsigned char>(q[1]) & 0x80);
+}
+
 void DSAKey::startSign(SignatureAlgorithm alg, SignatureFormat format)
 {
+    clearRaw();
     // OpenSSL native format is DER, so transform otherwise.
     transformsig = format != DERSequence;
+    if (alg == SignatureAlgorithm {SignatureScheme::DSA, SignatureDigest::None}) {
+        evp.startSignError();
+        rawOperation = sec && rawDomainSupported() ? RawOperation::Sign : RawOperation::Invalid;
+        return;
+    }
     if (alg.scheme != SignatureScheme::DSA || alg.digest == SignatureDigest::None) {
         evp.startSignError();
         return;
@@ -357,8 +378,14 @@ void DSAKey::startSign(SignatureAlgorithm alg, SignatureFormat format)
 
 void DSAKey::startVerify(SignatureAlgorithm alg, SignatureFormat format)
 {
+    clearRaw();
     // OpenSSL native format is DER, so transform otherwise.
     transformsig = format != DERSequence;
+    if (alg == SignatureAlgorithm {SignatureScheme::DSA, SignatureDigest::None}) {
+        evp.startVerifyError();
+        rawOperation = rawDomainSupported() ? RawOperation::Verify : RawOperation::Invalid;
+        return;
+    }
     if (alg.scheme != SignatureScheme::DSA || alg.digest == SignatureDigest::None) {
         evp.startVerifyError();
         return;
@@ -374,27 +401,69 @@ void DSAKey::startVerify(SignatureAlgorithm alg, SignatureFormat format)
 
 void DSAKey::update(const MemoryRegion &in)
 {
-    evp.update(in);
+    if (rawOperation == RawOperation::None) {
+        evp.update(in);
+        return;
+    }
+    if (rawOperation == RawOperation::Invalid)
+        return;
+    if (in.size() > 20 - rawInput.size()) {
+        rawInput.clear();
+        rawOperation = RawOperation::Invalid;
+        return;
+    }
+    rawInput.append(SecureArray(in));
 }
 
 QByteArray DSAKey::endSign()
 {
-    const SecureArray output = evp.endSign();
+    SecureArray output;
+    if (rawOperation == RawOperation::None) {
+        output = evp.endSign();
+    } else if (rawOperation == RawOperation::Sign && rawInput.size() == 20) {
+        PkeyCtxPtr context(newPkeyContext(evp.pkey));
+        // SHA-1 describes the input width only. EVP_PKEY_sign signs the
+        // supplied representative directly, unlike EVP_DigestSign.
+        if (context && EVP_PKEY_sign_init(context.get()) > 0
+            && EVP_PKEY_CTX_set_signature_md(context.get(), EVP_sha1()) > 0) {
+            const int maximum = EVP_PKEY_size(evp.pkey);
+            if (maximum > 0) {
+                output.resize(maximum);
+                size_t written = size_t(maximum);
+                if (EVP_PKEY_sign(context.get(), reinterpret_cast<unsigned char *>(output.data()), &written,
+                                  reinterpret_cast<const unsigned char *>(rawInput.constData()),
+                                  size_t(rawInput.size())) > 0 && written <= size_t(maximum))
+                    output.resize(int(written));
+                else
+                    output.clear();
+            }
+        }
+    }
+    clearRaw();
     return transformsig ? dsasig_der_to_raw(output).toByteArray() : output.toByteArray();
 }
 
 bool DSAKey::endVerify(const QByteArray &sig)
 {
-    SecureArray input;
-    if (transformsig)
-        input = dsasig_raw_to_der(sig);
-    else
-        input = sig;
-    return evp.endVerify(input);
+    const SecureArray input = transformsig ? dsasig_raw_to_der(sig) : SecureArray(sig);
+    bool valid = false;
+    if (rawOperation == RawOperation::None) {
+        valid = evp.endVerify(input);
+    } else if (rawOperation == RawOperation::Verify && rawInput.size() == 20 && !input.isEmpty()) {
+        PkeyCtxPtr context(newPkeyContext(evp.pkey));
+        valid = context && EVP_PKEY_verify_init(context.get()) > 0
+            && EVP_PKEY_CTX_set_signature_md(context.get(), EVP_sha1()) > 0
+            && EVP_PKEY_verify(context.get(), reinterpret_cast<const unsigned char *>(input.constData()),
+                               size_t(input.size()), reinterpret_cast<const unsigned char *>(rawInput.constData()),
+                               size_t(rawInput.size())) == 1;
+    }
+    clearRaw();
+    return valid;
 }
 
 void DSAKey::createPrivate(const DLGroup &domain, bool block)
 {
+    clearRaw();
     evp.reset();
     sec = false;
 
@@ -411,6 +480,7 @@ void DSAKey::createPrivate(const DLGroup &domain, bool block)
 
 void DSAKey::createPrivate(const DLGroup &domain, const BigInteger &y, const BigInteger &x)
 {
+    clearRaw();
     evp.reset();
     sec = false;
 
@@ -421,6 +491,7 @@ void DSAKey::createPrivate(const DLGroup &domain, const BigInteger &y, const Big
 
 void DSAKey::createPublic(const DLGroup &domain, const BigInteger &y)
 {
+    clearRaw();
     evp.reset();
     sec = false;
 

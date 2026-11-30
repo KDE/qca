@@ -1167,6 +1167,7 @@ QStringList WinCryptoProvider::features() const
     list += QStringLiteral("dtls-srtp");
     list += QStringLiteral("rsa");
     list += QStringLiteral("dsa");
+    list += QStringLiteral("dsa-raw");
     list += QStringLiteral("dlgroup");
     list += QStringLiteral("pkey");
     list += QStringLiteral("info");

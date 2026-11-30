@@ -84,6 +84,12 @@ enum class SignatureScheme
    None means that no externally selectable message digest is part of the
    QCA signature operation.  It is used for raw RSA PKCS#1 v1.5 operations and
    for schemes such as Ed25519/Ed448 whose hashing is intrinsic to the scheme.
+
+   For DSA with None, providers advertising "dsa-raw" accept exactly 20 bytes
+   of a precomputed unsigned big-endian message representative with a
+   160-bit subgroup order q. No hashing or truncation is performed. A caller
+   using a protocol-specific representative must reduce and pad it according
+   to that protocol before signing or verifying. Other sizes are rejected.
 */
 enum class SignatureDigest
 {

@@ -217,7 +217,7 @@ public:
     WinDSA(const WinDSA &other)
         : DSAContext(other.provider()), _key(other._key), _private(other._private),
           _hash(other._hash ? std::make_unique<Hash>(*other._hash) : nullptr),
-          _format(other._format), _operation(other._operation)
+          _raw(other._raw), _format(other._format), _operation(other._operation)
     {}
     ~WinDSA() override
     {
@@ -308,14 +308,21 @@ public:
     }
     void update(const MemoryRegion &input) override
     {
+        if (_operation == Operation::Idle)
+            return;
         if (_hash)
             _hash->update(input);
+        else if (input.size() > ScalarBytes - _raw.size())
+            clearOperation();
+        else
+            _raw.append(SecureArray(input));
     }
     QByteArray endSign() override
     {
         QByteArray result;
-        if (_operation == Operation::Sign && _hash) {
-            const auto signature = _key->signDigest(SecureArray(_hash->final()));
+        if (_operation == Operation::Sign) {
+            const auto digest = _hash ? SecureArray(_hash->final()) : _raw;
+            const auto signature = _key->signDigest(digest);
             result = _format == DERSequence ? derSignature(signature) : signature;
         }
         clearOperation();
@@ -323,9 +330,11 @@ public:
     }
     bool endVerify(const QByteArray &signature) override
     {
-        const bool verified = _operation == Operation::Verify && _hash
-            && _key->verifyDigest(SecureArray(_hash->final()),
-                                  _format == DERSequence ? rawSignature(signature) : signature);
+        bool verified = false;
+        if (_operation == Operation::Verify) {
+            const auto digest = _hash ? SecureArray(_hash->final()) : _raw;
+            verified = _key->verifyDigest(digest, _format == DERSequence ? rawSignature(signature) : signature);
+        }
         clearOperation();
         return verified;
     }
@@ -333,16 +342,20 @@ private:
     void start(SignatureAlgorithm algorithm, SignatureFormat format, Operation operation)
     {
         clearOperation();
-        if (!_key || (operation == Operation::Sign && !isPrivate()) || algorithm != EMSA1_SHA1
+        const SignatureAlgorithm rawAlgorithm {SignatureScheme::DSA, SignatureDigest::None};
+        if (!_key || (operation == Operation::Sign && !isPrivate())
+            || (algorithm != EMSA1_SHA1 && algorithm != rawAlgorithm)
             || (format != DefaultFormat && format != IEEE_1363 && format != DERSequence))
             return;
-        _hash = std::make_unique<Hash>(QStringLiteral("sha1"), provider()->name());
+        if (algorithm == EMSA1_SHA1)
+            _hash = std::make_unique<Hash>(QStringLiteral("sha1"), provider()->name());
         _format = format;
         _operation = operation;
     }
     void clearOperation()
     {
         _hash.reset();
+        _raw.clear();
         _operation = Operation::Idle;
     }
     void reset()
@@ -357,6 +370,7 @@ private:
     std::shared_ptr<DsaKey> _key;
     bool _private = false;
     std::unique_ptr<Hash> _hash;
+    SecureArray _raw;
     SignatureFormat _format = DefaultFormat;
     Operation _operation = Operation::Idle;
     std::thread _worker;

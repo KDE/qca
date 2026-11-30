@@ -2323,6 +2323,7 @@ public:
         list += QStringLiteral("dlgroup");
         list += QStringLiteral("rsa");
         list += QStringLiteral("dsa");
+        list += QStringLiteral("dsa-raw");
         list += QStringLiteral("dh");
         list += QStringLiteral("cert");
         list += QStringLiteral("csr");
