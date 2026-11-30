@@ -8,10 +8,20 @@ on:
         required: false
         type: boolean
         default: true
+      include_macos_arm64:
+        description: Build the macOS ARM64 dependency bundle
+        required: false
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       include_android_x86:
         description: Build the legacy 32-bit Android x86 dependency bundle
+        required: false
+        type: boolean
+        default: true
+      include_macos_arm64:
+        description: Build the macOS ARM64 dependency bundle
         required: false
         type: boolean
         default: true
@@ -37,9 +47,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INCLUDE_ANDROID_X86: ${{ inputs.include_android_x86 }}
+          INCLUDE_MACOS_ARM64: ${{ inputs.include_macos_arm64 }}
         run: |
           set -euo pipefail
-          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" "$INCLUDE_ANDROID_X86")
+          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" "$INCLUDE_ANDROID_X86" "$INCLUDE_MACOS_ARM64")
           echo "$status"
           echo "ready=$(jq -r '.missing | length == 0' <<< "$status")" >> "$GITHUB_OUTPUT"
 
@@ -49,6 +60,7 @@ jobs:
     uses: ./.github/workflows/build-cyrus-sasl-bundles.yml
     with:
       include_android_x86: ${{ inputs.include_android_x86 }}
+      include_macos_arm64: ${{ inputs.include_macos_arm64 }}
     permissions:
       contents: write
 
@@ -65,8 +77,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INCLUDE_ANDROID_X86: ${{ inputs.include_android_x86 }}
+          INCLUDE_MACOS_ARM64: ${{ inputs.include_macos_arm64 }}
         run: |
           set -euo pipefail
-          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" "$INCLUDE_ANDROID_X86")
+          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" "$INCLUDE_ANDROID_X86" "$INCLUDE_MACOS_ARM64")
           echo "$status"
           jq -e '.release_exists and (.missing | length == 0)' <<< "$status"

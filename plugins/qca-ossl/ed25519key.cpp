@@ -24,7 +24,7 @@ void Ed25519Key::createPrivate(bool block)
             return nullptr;
         }
         return generated;
-    }, block);
+    }, block, GenerationMode::Deferred);
 }
 
 void Ed25519Key::startSign(QCA::SignatureAlgorithm alg, QCA::SignatureFormat)

@@ -26,11 +26,14 @@
 
 #include <QPointer>
 #include <QThread>
+#include <QTimer>
 
 #include <functional>
 #include <utility>
 
 namespace opensslQCAPlugin {
+
+enum class GenerationMode { Worker, Deferred };
 
 // Generation never accesses the owning context from the worker thread.
 class KeyMaker final : public QThread
@@ -93,6 +96,7 @@ protected:
     // Takes ownership of one native key reference. Do not copy pending work.
     void setKey(EVP_PKEY *key, bool isPrivate)
     {
+        ++generation_;
         maker_.reset();
         static_cast<Derived *>(this)->clearOperation();
         key_.reset(key);
@@ -102,11 +106,21 @@ protected:
     // DH has no signature state; signing contexts provide their own reset.
     void clearOperation() {}
 
-    void generateKey(KeyMaker::Generate generate, bool block)
+    void generateKey(KeyMaker::Generate generate, bool block, GenerationMode mode = GenerationMode::Worker)
     {
         setKey(nullptr, false);
         if (block) {
             setKey(generate(), true);
+            return;
+        }
+
+        if (mode == GenerationMode::Deferred) {
+            QTimer::singleShot(0, this, [this, generate = std::move(generate), generation = generation_] {
+                if (generation != generation_)
+                    return;
+                setKey(generate(), true);
+                emit this->finished();
+            });
             return;
         }
 
@@ -126,6 +140,7 @@ private:
     PkeyPtr                   key_;
     bool                      private_ = false;
     std::unique_ptr<KeyMaker> maker_;
+    quint64                   generation_ = 0;
 };
 
 } // namespace opensslQCAPlugin

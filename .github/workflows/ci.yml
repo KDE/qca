@@ -33,6 +33,7 @@ jobs:
     uses: ./.github/workflows/deps-cyrus-sasl.yml
     with:
       include_android_x86: false
+      include_macos_arm64: false
     permissions:
       contents: write
 
@@ -49,7 +50,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" false)
+          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" false false)
           echo "$status"
           if ! jq -e '.release_exists and (.missing | length == 0)' <<< "$status" >/dev/null; then
             echo "::error::Required Cyrus SASL dependency bundles are missing. Run CI on a trusted branch to bootstrap them."
@@ -397,8 +398,6 @@ jobs:
         include:
           - os: windows-latest
             platform: windows-x64
-          - os: macos-15
-            platform: macos-arm64
           - os: macos-15-intel
             platform: macos-x86_64
     runs-on: ${{ matrix.os }}

@@ -5,13 +5,22 @@ set -euo pipefail
 
 tag=${1:?dependency release tag required}
 include_x86=${2:?include Android x86 (true or false)}
+include_macos_arm64=${3:-true}
 repo=${GITHUB_REPOSITORY:?repository required}
 case "$include_x86" in
     true|false) ;;
     *) echo "Invalid include_android_x86: $include_x86" >&2; exit 1 ;;
 esac
 
+case "$include_macos_arm64" in
+    true|false) ;;
+    *) echo "Invalid include_macos_arm64: $include_macos_arm64" >&2; exit 1 ;;
+esac
+
 platforms='["windows-x64","macos-arm64","macos-x86_64","android-arm64-v8a","android-x86_64"]'
+if [[ "$include_macos_arm64" == false ]]; then
+    platforms=$(jq -c 'map(select(. != "macos-arm64"))' <<< "$platforms")
+fi
 if [[ "$include_x86" == true ]]; then
     platforms=$(jq -c '. + ["android-x86"]' <<< "$platforms")
 fi

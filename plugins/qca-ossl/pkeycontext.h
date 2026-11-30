@@ -35,7 +35,6 @@ namespace opensslQCAPlugin {
 //----------------------------------------------------------------------------
 class MyPKeyContext : public PKeyContext
 {
-    Q_OBJECT
 public:
     MyPKeyContext(Provider *p);
     ~MyPKeyContext() override;
@@ -62,6 +61,12 @@ public:
     ConvertResult   privateFromPEM(const QString &s, const SecureArray &passphrase) override;
 
 private:
+    EVP_PKEY *exportableKey() const;
+    QByteArray serializePublic(bool pem) const;
+    SecureArray serializePrivate(bool pem, const SecureArray &passphrase, PBEAlgorithm pbe) const;
+    ConvertResult deserialize(const char *data, qint64 size, bool pem, bool secret,
+                              const SecureArray &passphrase = {});
+
     std::unique_ptr<PKeyBase> k;
 };
 

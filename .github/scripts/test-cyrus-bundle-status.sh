@@ -36,6 +36,11 @@ jq '.assets[0].state = "starter" | .assets[1].size = 0' "$MOCK_RELEASE" > "$dir/
 mv "$dir/partial.json" "$MOCK_RELEASE"
 bash "$script" "$tag" false | jq -e '.missing == ["windows-x64","macos-arm64"]'
 
+# Routine CI does not require ARM64 macOS or legacy Android x86.
+bash "$script" "$tag" false false | jq -e '.missing == ["windows-x64"]'
+bash "$script" "$tag" true false | jq -e '.missing == ["windows-x64","android-x86"]'
+MOCK_STATUS=missing bash "$script" "$tag" false false | jq -e '(.release_exists | not) and (.missing == ["windows-x64","macos-x86_64","android-arm64-v8a","android-x86_64"])'
+
 MOCK_STATUS=missing bash "$script" "$tag" true | jq -e '(.release_exists | not) and (.missing | length == 6)'
 if MOCK_STATUS=forbidden bash "$script" "$tag" false; then
     echo "An API error must not be treated as a cache miss" >&2
