@@ -1308,7 +1308,14 @@ PrivateKey KeyGenerator::createDSA(const DLGroup &domain, const QString &provide
     d->key         = PrivateKey();
     d->wasBlocking = d->blocking;
     d->k           = static_cast<DSAContext *>(getContext(QStringLiteral("dsa"), provider));
-    d->dest        = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), d->k->provider()));
+    if (!d->k)
+        return PrivateKey();
+    d->dest = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), d->k->provider()));
+    if (!d->dest) {
+        delete d->k;
+        d->k = nullptr;
+        return PrivateKey();
+    }
 
     if (!d->blocking) {
         d->k->moveToThread(thread());
@@ -1483,8 +1490,18 @@ DSAPublicKey::DSAPublicKey()
 DSAPublicKey::DSAPublicKey(const DLGroup &domain, const BigInteger &y, const QString &provider)
 {
     DSAContext *k = static_cast<DSAContext *>(getContext(QStringLiteral("dsa"), provider));
+    if (!k)
+        return;
     k->createPublic(domain, y);
+    if (k->isNull()) {
+        delete k;
+        return;
+    }
     PKeyContext *c = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), k->provider()));
+    if (!c) {
+        delete k;
+        return;
+    }
     c->setKey(k);
     change(c);
 }
@@ -1514,8 +1531,18 @@ DSAPrivateKey::DSAPrivateKey()
 DSAPrivateKey::DSAPrivateKey(const DLGroup &domain, const BigInteger &y, const BigInteger &x, const QString &provider)
 {
     DSAContext *k = static_cast<DSAContext *>(getContext(QStringLiteral("dsa"), provider));
+    if (!k)
+        return;
     k->createPrivate(domain, y, x);
+    if (k->isNull()) {
+        delete k;
+        return;
+    }
     PKeyContext *c = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), k->provider()));
+    if (!c) {
+        delete k;
+        return;
+    }
     c->setKey(k);
     change(c);
 }

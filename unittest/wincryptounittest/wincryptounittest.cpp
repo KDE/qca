@@ -4,6 +4,7 @@
 #include <QElapsedTimer>
 #include <QMessageAuthenticationCode>
 #include <QTest>
+#include <QSignalSpy>
 #include <QtCrypto>
 #ifdef QT_STATICPLUGIN
 #include "import_plugins.h"
@@ -99,6 +100,7 @@ private Q_SLOTS:
     void initTestCase();
     void algorithmEnumeration();
     void dsaKeyOperations();
+    void dsaPublicApi();
     void gcmStreaming_data();
     void gcmStreaming();
     void gcmEmptyAndInvalidParameters();
@@ -221,6 +223,59 @@ void WinCryptoTest::dsaKeyOperations()
     truncated.resize(priv.size() - 1);
     QVERIFY(!DsaKey::importBlob(truncated, true));
     QVERIFY(!DsaKey::generate(parameters.left(parameters.size() - 1)));
+}
+
+void WinCryptoTest::dsaPublicApi()
+{
+    QVERIFY(QCA::isSupported("dsa", ProviderName));
+    QVERIFY(QCA::PKey::supportedTypes(ProviderName).contains(QCA::PKey::DSA));
+    QVERIFY(!QCA::PKey::supportedIOTypes(ProviderName).contains(QCA::PKey::DSA));
+    QVERIFY(QCA::DLGroup::supportedGroupSets(ProviderName).contains(QCA::DSA_1024));
+    QCA::KeyGenerator generator;
+    const auto group = generator.createDLGroup(QCA::DSA_1024, ProviderName);
+    QVERIFY(!group.isNull());
+    const auto privateKey = generator.createDSA(group, ProviderName);
+    QVERIFY(!privateKey.isNull());
+    QCOMPARE(privateKey.provider()->name(), ProviderName);
+    const auto dsa = privateKey.toDSA();
+    QVERIFY(dsa.x() > QCA::BigInteger(0));
+    QVERIFY(dsa.domain().p() == group.p());
+    QVERIFY(dsa.domain().q() == group.q());
+    QVERIFY(dsa.domain().g() == group.g());
+    const QCA::DSAPrivateKey imported(group, dsa.y(), dsa.x(), ProviderName);
+    QVERIFY(!imported.isNull());
+    QCA::DSAPublicKey publicKey(group, dsa.y(), ProviderName);
+    QVERIFY(!publicKey.isNull());
+    const QCA::SecureArray message("DSA provider API");
+    for (const auto format : {QCA::DefaultFormat, QCA::IEEE_1363, QCA::DERSequence}) {
+        auto signer = imported;
+        signer.startSign(QCA::EMSA1_SHA1, format);
+        signer.update(message);
+        const auto signature = signer.signature();
+        QVERIFY(!signature.isEmpty());
+        if (format != QCA::DERSequence)
+            QCOMPARE(signature.size(), 40);
+        QVERIFY(publicKey.verifyMessage(message, signature, QCA::EMSA1_SHA1, format));
+        QVERIFY(privateKey.toPublicKey().verifyMessage(message, signature, QCA::EMSA1_SHA1, format));
+        QVERIFY(!publicKey.verifyMessage(QCA::SecureArray("changed"), signature, QCA::EMSA1_SHA1, format));
+        QVERIFY(!publicKey.verifyMessage(message, signature + 'x', QCA::EMSA1_SHA1, format));
+    }
+    auto signer = imported;
+    QVERIFY(signer.signMessage(message, QCA::EMSA3_SHA256).isEmpty());
+    const QCA::DSAPrivateKey invalid(group, dsa.y(), QCA::BigInteger(0), ProviderName);
+    QVERIFY(invalid.isNull());
+    const QCA::DSAPrivateKey outOfRange(group, dsa.y(), group.q(), ProviderName);
+    QVERIFY(outOfRange.isNull());
+    const QCA::DSAPublicKey invalidPublic(group, QCA::BigInteger(1), ProviderName);
+    QVERIFY(invalidPublic.isNull());
+    const QCA::DSAPublicKey nullDomain(QCA::DLGroup(), dsa.y(), ProviderName);
+    QVERIFY(nullDomain.isNull());
+    QVERIFY(generator.createDSA(QCA::DLGroup(), ProviderName).isNull());
+    QSignalSpy done(&generator, &QCA::KeyGenerator::finished);
+    generator.setBlockingEnabled(false);
+    generator.createDSA(group, ProviderName);
+    QTRY_COMPARE(done.size(), 1);
+    QVERIFY(!generator.key().isNull());
 }
 
 void WinCryptoTest::gcmStreaming_data()

@@ -35,4 +35,7 @@ private:
     bool _private = false;
 };
 
+QCA::Provider::Context *createDSAContext(QCA::Provider *provider);
+QCA::Provider::Context *createDLGroupContext(QCA::Provider *provider);
+
 } // namespace wincryptoQCAPlugin

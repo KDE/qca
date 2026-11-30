@@ -19,6 +19,7 @@ versions and Qt 5/MinGW still require their corresponding CI/platform checks.
 | DTLS | Version 1.2, both roles, mutual certificates, MTU handling and bounded retransmission |
 | DTLS-SRTP | Four protection profiles and directional master key/salt export |
 | RSA | Generation, components, PKCS#1 v1.5/OAEP/raw encryption, PKCS#1/PSS signatures and DER/PEM I/O |
+| DSA | 1024-bit/160-bit domain parameters, component import/export, native SHA-1 signatures (IEEE 1363 and DER) |
 
 RSA generation supports 2048-8192 bits in 64-bit steps, exponent 65537. Imports
 support 512-16384-bit two-prime keys subject to native CNG validation. Public
@@ -43,9 +44,15 @@ components/CRT, restricted RSA-PSS keys and multi-prime RSA. Single DES and
 traditional encrypted PEM are not supported.
 
 Stream TLS server mode and stream TLS client identities, DTLS 1.0/1.3,
-renegotiation, session import, DSA/DH/EC/Ed25519, extraction of non-RSA public
+renegotiation, session import, DH/EC/Ed25519, DSA DER/PEM key I/O, extraction of non-RSA public
 keys, CSR, CMS and PKCS#12 remain unsupported. Provider feature names do not imply
 complete parity with another backend or support for every related QCA operation.
+
+DSA supports the QCA DSA_1024 group and explicit 1024-bit/160-bit parameters
+subject to CNG validation. SHA-1 signatures are provided for legacy protocol
+compatibility, not recommended for new designs. Keys remain in unnamed CNG
+handles; component blobs use SecureArray. DSA key serialization is not yet
+advertised in supportedIOTypes().
 
 ## Sensitive memory and failure handling
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "native_keys.h"
+#include "dsa.h"
 #include "aesmodes.h"
 #include "rsa_codec.h"
 #include <QCoreApplication>
@@ -767,7 +768,7 @@ public:
     }
     QList<PKey::Type> supportedTypes() const override
     {
-        return {PKey::RSA};
+        return {PKey::RSA, PKey::DSA};
     }
     QList<PKey::Type> supportedIOTypes() const override
     {
@@ -794,7 +795,23 @@ public:
         if (key && key == _key.get())
             return !key->isNull();
         _key.reset();
-        if (!key || key->isNull() || key->type() != PKey::RSA || !key->canExport())
+        if (!key || key->isNull() || !key->canExport())
+            return false;
+        if (key->type() == PKey::DSA) {
+            const auto *dsa = dynamic_cast<const DSAContext *>(key);
+            if (!dsa)
+                return false;
+            auto result = std::unique_ptr<DSAContext>(static_cast<DSAContext *>(createDSAContext(provider())));
+            if (dsa->isPrivate())
+                result->createPrivate(dsa->domain(), dsa->y(), dsa->x());
+            else
+                result->createPublic(dsa->domain(), dsa->y());
+            if (result->isNull())
+                return false;
+            _key = std::move(result);
+            return true;
+        }
+        if (key->type() != PKey::RSA)
             return false;
         const auto *native = dynamic_cast<const WinRSA *>(key);
         if (native)

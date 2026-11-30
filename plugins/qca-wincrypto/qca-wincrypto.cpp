@@ -25,6 +25,7 @@
 
 #include "aesmodes.h"
 #include "native_keys.h"
+#include "dsa.h"
 #include "native_tls.h"
 
 #include <QtCrypto>
@@ -1165,6 +1166,8 @@ QStringList WinCryptoProvider::features() const
     list += QStringLiteral("dtls");
     list += QStringLiteral("dtls-srtp");
     list += QStringLiteral("rsa");
+    list += QStringLiteral("dsa");
+    list += QStringLiteral("dlgroup");
     list += QStringLiteral("pkey");
     list += QStringLiteral("info");
     list += hashFeatures(this);
@@ -1184,6 +1187,10 @@ Provider::Context *WinCryptoProvider::createContext(const QString &type)
         return new WinCryptoInfoContext(this);
     if (type == QLatin1String("rsa"))
         return createRSAContext(this);
+    if (type == QLatin1String("dsa"))
+        return createDSAContext(this);
+    if (type == QLatin1String("dlgroup"))
+        return createDLGroupContext(this);
     if (type == QLatin1String("pkey"))
         return createPKeyContext(this);
     if (type == QLatin1String("cert"))
