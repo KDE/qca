@@ -1185,6 +1185,48 @@ public:
                          unsigned int                keyLength);
 };
 
+/**
+   \class Argon2id qca_basic.h QtCrypto
+
+   Argon2id password-based key derivation (RFC 9106, version 0x13).
+
+   Probe availability with isSupported("argon2id"). An explicitly requested
+   provider must support the algorithm; no other provider is substituted.
+   The operation is synchronous and may consume substantial memory and CPU.
+   Callers must impose resource limits on parameters from untrusted sources.
+
+   \ingroup UserAPI
+*/
+class QCA_EXPORT Argon2id : public Algorithm
+{
+public:
+    explicit Argon2id(const QString &provider = QString());
+
+    /**
+       Derive a key using the exact requested Argon2id parameters.
+
+       \param password password bytes (including embedded NULs)
+       \param salt salt of at least 8 bytes (16 or more recommended)
+       \param keyLength output length in bytes (at least 4, 16 or more recommended)
+       \param memoryKiB memory cost in KiB (at least 8 times lanes)
+       \param passes time cost, at least 1
+       \param lanes algorithm parallelism, from 1 to 2^24-1
+
+       The number of execution threads is provider-dependent and does not
+       affect the derived key. The provider manages its working memory;
+       it is not guaranteed to be page-locked.
+
+       \return the derived key, or an empty key on invalid parameters,
+               unavailable provider or derivation failure
+    */
+    SymmetricKey makeKey(const SecureArray          &password,
+                         const InitializationVector &salt,
+                         unsigned int                keyLength,
+                         unsigned int                memoryKiB,
+                         unsigned int                passes,
+                         unsigned int                lanes);
+};
+
 } // namespace QCA
 
 #endif

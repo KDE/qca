@@ -54,6 +54,7 @@ private Q_SLOTS:
     void pbkdf2OsslInvalidParameters();
     void hkdfTests_data();
     void hkdfTests();
+    void argon2idTests();
 
 private:
     QCA::Initializer *m_init;
@@ -657,6 +658,56 @@ void KDFUnitTest::hkdfTests()
     }
     if (!anyProviderTested)
         qWarning() << "NONE of the providers supports HKDF version 1 with SHA256:" << providersToTest;
+}
+
+void KDFUnitTest::argon2idTests()
+{
+    const QCA::SecureArray password("password");
+    const QCA::InitializationVector salt(QByteArray("somesalt"));
+    // Explicit unsupported providers must not fall back to another provider.
+    QCA::Argon2id unavailable(QStringLiteral("qca-no-such-provider"));
+    QVERIFY(unavailable.makeKey(password, salt, 32, 32, 2, 1).isEmpty());
+
+    bool tested = false;
+    for (const auto &provider : providersToTest) {
+        QCA::Argon2id kdf(provider);
+        if (!QCA::isSupported("argon2id", provider)) {
+            QVERIFY(kdf.makeKey(password, salt, 32, 32, 2, 1).isEmpty());
+            continue;
+        }
+        tested = true;
+        QVERIFY(kdf.provider());
+        QCOMPARE(kdf.provider()->name(), provider);
+        // Independently generated with the reference libargon2 implementation
+        // (Argon2id, version 19). Includes binary and empty passwords, multiple
+        // lanes, non-aligned memory cost and a nonstandard output size.
+        const auto expected = QByteArray::fromHex(
+            "09316115d5cf24ed5a15a31a3ba326e5cf32edc24702987c02b6566f61913cf7");
+        QCOMPARE(kdf.makeKey(password, salt, 32, 65536, 2, 1).toByteArray(), expected);
+        QCA::Argon2id copy = kdf;
+        QCOMPARE(copy.makeKey(QCA::SecureArray(QByteArray("pass\0word", 9)),
+                             QCA::InitializationVector(QByteArray("0123456789abcdef")),
+                             32, 32, 3, 4).toByteArray(),
+                 QByteArray::fromHex("74caf004825ab299e7bf2599a7bc9846ab59f7a9600d2a9a68454d7df656438a"));
+        QCOMPARE(kdf.makeKey(QCA::SecureArray(), QCA::InitializationVector(QByteArray("12345678")),
+                             17, 17, 1, 2).toByteArray(),
+                 QByteArray::fromHex("cfa627430784b15fb5dce053723c7ed840"));
+        QVERIFY(kdf.makeKey(password, salt, 0, 32, 2, 1).isEmpty());
+        QVERIFY(kdf.makeKey(password, salt, 3, 32, 2, 1).isEmpty());
+        QVERIFY(kdf.makeKey(password, salt, unsigned(std::numeric_limits<int>::max()) + 1u, 32, 2, 1).isEmpty());
+        QVERIFY(kdf.makeKey(password, salt, 32, 32, 0, 1).isEmpty());
+        QVERIFY(kdf.makeKey(password, salt, 32, 32, 2, 0).isEmpty());
+        QVERIFY(kdf.makeKey(password, salt, 32, 32, 2, 0x01000000u).isEmpty());
+        QVERIFY(kdf.makeKey(password, salt, 32, 31, 2, 4).isEmpty());
+        QVERIFY(kdf.makeKey(password, QCA::InitializationVector(QByteArray("short")), 32, 32, 2, 1).isEmpty());
+        QCOMPARE(kdf.makeKey(password, salt, 32, 65536, 2, 1).toByteArray(), expected);
+    }
+    if (qEnvironmentVariableIsSet("QCA_TEST_REQUIRE_ARGON2ID"))
+        QVERIFY2(tested, "Argon2id support is required on this CI job");
+    if (!tested) {
+        QCA::Argon2id kdf;
+        QVERIFY(kdf.makeKey(password, salt, 32, 32, 2, 1).isEmpty());
+    }
 }
 
 QTEST_MAIN(KDFUnitTest)

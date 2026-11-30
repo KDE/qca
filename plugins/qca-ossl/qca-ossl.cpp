@@ -43,6 +43,8 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <memory>
+#include <cstdint>
 
 #include <openssl/err.h>
 #include <openssl/opensslv.h>
@@ -504,6 +506,79 @@ public:
     }
 };
 #endif // LIBRESSL_VERSION_NUMBER
+
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_ARGON2)
+static bool supportsArgon2id()
+{
+    // An unavailable algorithm must not pollute the caller's error queue.
+    const bool marked = ERR_set_mark() == 1;
+    EVP_KDF *kdf = EVP_KDF_fetch(nullptr, "ARGON2ID", nullptr);
+    const bool available = kdf != nullptr;
+    EVP_KDF_free(kdf);
+    if (marked)
+        ERR_pop_to_mark();
+    else
+        ERR_clear_error();
+    return available;
+}
+
+class opensslArgon2idContext : public Argon2idContext
+{
+public:
+    explicit opensslArgon2idContext(Provider *p)
+        : Argon2idContext(p)
+    {
+    }
+
+    Provider::Context *clone() const override
+    {
+        return new opensslArgon2idContext(*this);
+    }
+
+    SymmetricKey makeKey(const SecureArray          &password,
+                         const InitializationVector &salt,
+                         unsigned int                keyLength,
+                         unsigned int                memoryKiB,
+                         unsigned int                passes,
+                         unsigned int                lanes) override
+    {
+        if (!validParameters(salt, keyLength, memoryKiB, passes, lanes))
+            return {};
+
+        std::unique_ptr<EVP_KDF, decltype(&EVP_KDF_free)> kdf(
+            EVP_KDF_fetch(nullptr, "ARGON2ID", nullptr), EVP_KDF_free);
+        if (!kdf)
+            return {};
+        std::unique_ptr<EVP_KDF_CTX, decltype(&EVP_KDF_CTX_free)> ctx(
+            EVP_KDF_CTX_new(kdf.get()), EVP_KDF_CTX_free);
+        if (!ctx)
+            return {};
+
+        uint32_t memory = memoryKiB, iterations = passes, parallelism = lanes, version = 0x13;
+        // Keep lane count exact. Avoid changing the process-wide OpenSSL
+        // thread pool configuration; all lanes can be evaluated serially.
+        uint32_t threads = 1, earlyClean = 1;
+        char emptyPassword = 0;
+        OSSL_PARAM params[] = {
+            OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_PASSWORD,
+                password.isEmpty() ? &emptyPassword : const_cast<char *>(password.constData()), size_t(password.size())),
+            OSSL_PARAM_construct_octet_string(OSSL_KDF_PARAM_SALT,
+                const_cast<char *>(salt.constData()), size_t(salt.size())),
+            OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ITER, &iterations),
+            OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ARGON2_MEMCOST, &memory),
+            OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ARGON2_LANES, &parallelism),
+            OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_THREADS, &threads),
+            OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_ARGON2_VERSION, &version),
+            OSSL_PARAM_construct_uint32(OSSL_KDF_PARAM_EARLY_CLEAN, &earlyClean),
+            OSSL_PARAM_construct_end()
+        };
+        SecureArray out(int(keyLength), char(0));
+        if (EVP_KDF_derive(ctx.get(), reinterpret_cast<unsigned char *>(out.data()), size_t(out.size()), params) != 1)
+            return {};
+        return SymmetricKey(out);
+    }
+};
+#endif
 
 class opensslHMACContext : public MACContext
 {
@@ -2316,6 +2391,10 @@ public:
 #ifndef LIBRESSL_VERSION_NUMBER
         list += QStringLiteral("hkdf(sha256)");
 #endif // LIBRESSL_VERSION_NUMBER
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_ARGON2)
+        if (supportsArgon2id())
+            list += QStringLiteral("argon2id");
+#endif
         list += QStringLiteral("pkey");
 #ifdef EVP_PKEY_ED25519
         list += QStringLiteral("ed25519");
@@ -2412,6 +2491,10 @@ public:
         else if (type == QLatin1String("hkdf(sha256)"))
             return new opensslHkdfContext(this, type);
 #endif // LIBRESSL_VERSION_NUMBER
+#if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_ARGON2)
+        else if (type == QLatin1String("argon2id"))
+            return supportsArgon2id() ? new opensslArgon2idContext(this) : nullptr;
+#endif
         else if (type == QLatin1String("hmac(md5)"))
             return new opensslHMACContext(EVP_md5(), this, type);
         else if (type == QLatin1String("hmac(sha1)"))

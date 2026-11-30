@@ -443,6 +443,38 @@ public:
 };
 
 /**
+   \class Argon2idContext qcaprovider.h QtCrypto
+
+   Provider interface for RFC 9106 Argon2id version 0x13.
+   Implementations must preserve all requested derivation parameters
+   and return an empty key on failure.
+
+   \ingroup ProviderAPI
+*/
+class QCA_EXPORT Argon2idContext : public BasicContext
+{
+    Q_OBJECT
+public:
+    explicit Argon2idContext(Provider *p)
+        : BasicContext(p, QStringLiteral("argon2id"))
+    {
+    }
+
+    static bool validParameters(const InitializationVector &salt,
+                                unsigned int keyLength,
+                                unsigned int memoryKiB,
+                                unsigned int passes,
+                                unsigned int lanes);
+
+    virtual SymmetricKey makeKey(const SecureArray          &password,
+                                 const InitializationVector &salt,
+                                 unsigned int                keyLength,
+                                 unsigned int                memoryKiB,
+                                 unsigned int                passes,
+                                 unsigned int                lanes) = 0;
+};
+
+/**
    \class DLGroupContext qcaprovider.h QtCrypto
 
    Discrete logarithm provider

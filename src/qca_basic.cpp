@@ -26,6 +26,7 @@
 #include <QMutexLocker>
 #include <QtGlobal>
 #include <climits>
+#include <limits>
 
 namespace QCA {
 
@@ -645,6 +646,44 @@ SymmetricKey HKDF::makeKey(const SecureArray          &secret,
                            unsigned int                keyLength)
 {
     return static_cast<HKDFContext *>(context())->makeKey(secret, salt, info, keyLength);
+}
+
+//----------------------------------------------------------------------------
+// Argon2id
+//----------------------------------------------------------------------------
+Argon2id::Argon2id(const QString &provider)
+    : Algorithm(provider.isEmpty() || isSupported("argon2id", provider) ? QStringLiteral("argon2id") : QString(),
+                provider)
+{
+    if (!provider.isEmpty() && this->provider() && this->provider()->name() != provider)
+        change(nullptr);
+}
+
+bool Argon2idContext::validParameters(const InitializationVector &salt,
+                                     unsigned int keyLength,
+                                     unsigned int memoryKiB,
+                                     unsigned int passes,
+                                     unsigned int lanes)
+{
+    return salt.size() >= 8 && keyLength >= 4 && keyLength <= unsigned(INT_MAX)
+        && passes && lanes && lanes <= 0x00ffffffu && memoryKiB >= 8u * lanes
+        && quint64(memoryKiB) * 1024 <= std::numeric_limits<size_t>::max();
+}
+
+SymmetricKey Argon2id::makeKey(const SecureArray          &password,
+                              const InitializationVector &salt,
+                              unsigned int                keyLength,
+                              unsigned int                memoryKiB,
+                              unsigned int                passes,
+                              unsigned int                lanes)
+{
+    if (!Argon2idContext::validParameters(salt, keyLength, memoryKiB, passes, lanes))
+        return {};
+    auto *ctx = qobject_cast<Argon2idContext *>(context());
+    if (!ctx)
+        return {};
+    auto key = ctx->makeKey(password, salt, keyLength, memoryKiB, passes, lanes);
+    return key.size() == int(keyLength) ? key : SymmetricKey();
 }
 
 }
