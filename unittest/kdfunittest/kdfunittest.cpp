@@ -702,6 +702,12 @@ void KDFUnitTest::argon2idTests()
         QVERIFY(kdf.makeKey(password, QCA::InitializationVector(QByteArray("short")), 32, 32, 2, 1).isEmpty());
         QCOMPARE(kdf.makeKey(password, salt, 32, 65536, 2, 1).toByteArray(), expected);
     }
+    const auto requiredProvider = qgetenv("QCA_TEST_REQUIRE_ARGON2ID_PROVIDER");
+    if (!requiredProvider.isEmpty()) {
+        const auto name = QString::fromLatin1(requiredProvider);
+        QVERIFY2(providersToTest.contains(name), "Required Argon2id provider not loaded");
+        QVERIFY2(QCA::isSupported("argon2id", name), "Required provider lacks Argon2id");
+    }
     if (qEnvironmentVariableIsSet("QCA_TEST_REQUIRE_ARGON2ID"))
         QVERIFY2(tested, "Argon2id support is required on this CI job");
     if (!tested) {

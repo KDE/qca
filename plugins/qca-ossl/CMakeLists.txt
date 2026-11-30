@@ -12,6 +12,7 @@ if(TARGET OpenSSL::SSL AND TARGET OpenSSL::Crypto)
   enable_plugin("ossl")
 
   include(CheckSymbolExists)
+  include(CheckCXXSourceCompiles)
   include(CMakePushCheckState)
 
   cmake_push_check_state(RESET)
@@ -39,6 +40,15 @@ if(TARGET OpenSSL::SSL AND TARGET OpenSSL::Crypto)
   openssl_evp_detect(EVP_sha3_384 SHA3_384)
   openssl_evp_detect(EVP_sha3_512 SHA3_512)
   openssl_evp_detect(EVP_blake2b512 BLAKE2B_512)
+
+  check_cxx_source_compiles("
+    #include <openssl/evp.h>
+    #include <openssl/kdf.h>
+    #if OPENSSL_VERSION_NUMBER < 0x30200000L || defined(LIBRESSL_VERSION_NUMBER)
+    #error No native Argon2id API
+    #endif
+    int main() { return 0; }
+  " QCA_OSSL_HAS_ARGON2_API)
 
   cmake_pop_check_state()
 
@@ -71,6 +81,10 @@ if(TARGET OpenSSL::SSL AND TARGET OpenSSL::Crypto)
       )
 
   add_library(qca-ossl ${PLUGIN_TYPE} ${QCA_OSSL_SOURCES})
+  if(NOT QCA_OSSL_HAS_ARGON2_API)
+    target_sources(qca-ossl PRIVATE $<TARGET_OBJECTS:qca-portable-argon2id>)
+    target_compile_definitions(qca-ossl PRIVATE QCA_OSSL_PORTABLE_ARGON2ID)
+  endif()
 
   if(APPLE AND ${PLUGIN_TYPE} STREQUAL "MODULE")
     set_property(TARGET qca-ossl PROPERTY SUFFIX ".dylib")

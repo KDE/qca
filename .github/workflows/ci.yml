@@ -108,6 +108,7 @@ jobs:
       - name: Run Ubuntu 24.04 tests with SCRAM required
         env:
           QCA_SASL_TEST_ENABLE: '1'
+          QCA_TEST_REQUIRE_ARGON2ID_PROVIDER: qca-ossl
         run: ctest --test-dir build --output-on-failure
 
   linux-argon2id:
@@ -219,6 +220,7 @@ jobs:
         shell: pwsh
         env:
           QT_FORCE_STDERR_LOGGING: "1"
+          QCA_TEST_REQUIRE_ARGON2ID_PROVIDER: qca-wincrypto
         run: |
           cmake --build native-build --parallel 2
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

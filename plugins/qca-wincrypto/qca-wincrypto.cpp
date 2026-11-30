@@ -43,6 +43,8 @@
 #include <cstring>
 #include <limits>
 
+#include "../portable/argon2id/portable_argon2id.h"
+
 using namespace QCA;
 
 namespace wincryptoQCAPlugin {
@@ -1178,6 +1180,7 @@ QStringList WinCryptoProvider::features() const
     list += QStringLiteral("pbkdf2(sha384)");
     list += QStringLiteral("pbkdf2(sha512)");
     list += QStringLiteral("hkdf(sha256)");
+    list += QStringLiteral("argon2id");
     list += cipherFeatures();
     return list;
 }
@@ -1219,6 +1222,8 @@ Provider::Context *WinCryptoProvider::createContext(const QString &type)
         return new WinCryptoPbkdf2Context(Algorithm::HmacSHA384, this, type);
     if (type == QLatin1String("pbkdf2(sha512)"))
         return new WinCryptoPbkdf2Context(Algorithm::HmacSHA512, this, type);
+    if (type == QLatin1String("argon2id"))
+        return QcaPortable::createArgon2idContext(this);
     if (type == QLatin1String("hkdf(sha256)"))
         return new WinCryptoHkdfContext(Algorithm::HmacSHA256, this, type);
     for (int bits : aesKeyBits)

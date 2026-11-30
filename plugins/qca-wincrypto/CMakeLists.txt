@@ -5,6 +5,7 @@ if(WIN32)
 
   set(QCA_WINCRYPTO_SOURCES qca-wincrypto.cpp aesmodes.cpp aesmodes.h schannel.cpp native_tls.h native_keys.cpp native_keys.h rsa_codec.cpp rsa_codec.h dsa.cpp dsa.h dsa_context.cpp)
   add_library(qca-wincrypto ${PLUGIN_TYPE} ${QCA_WINCRYPTO_SOURCES})
+  target_sources(qca-wincrypto PRIVATE $<TARGET_OBJECTS:qca-portable-argon2id>)
 
   target_compile_definitions(qca-wincrypto PRIVATE NOMINMAX)
   target_link_libraries(qca-wincrypto Qt${QT_MAJOR_VERSION}::Core)

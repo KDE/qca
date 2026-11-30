@@ -69,6 +69,10 @@
 #define RSA_F_RSA_OSSL_PRIVATE_DECRYPT RSA_F_RSA_EAY_PRIVATE_DECRYPT
 #endif
 
+#ifdef QCA_OSSL_PORTABLE_ARGON2ID
+#include "../portable/argon2id/portable_argon2id.h"
+#endif
+
 using namespace QCA;
 
 namespace opensslQCAPlugin {
@@ -2394,6 +2398,8 @@ public:
 #if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_ARGON2)
         if (supportsArgon2id())
             list += QStringLiteral("argon2id");
+#elif defined(QCA_OSSL_PORTABLE_ARGON2ID)
+        list += QStringLiteral("argon2id");
 #endif
         list += QStringLiteral("pkey");
 #ifdef EVP_PKEY_ED25519
@@ -2494,6 +2500,9 @@ public:
 #if OPENSSL_VERSION_NUMBER >= 0x30200000L && !defined(LIBRESSL_VERSION_NUMBER) && !defined(OPENSSL_NO_ARGON2)
         else if (type == QLatin1String("argon2id"))
             return supportsArgon2id() ? new opensslArgon2idContext(this) : nullptr;
+#elif defined(QCA_OSSL_PORTABLE_ARGON2ID)
+        else if (type == QLatin1String("argon2id"))
+            return QcaPortable::createArgon2idContext(this);
 #endif
         else if (type == QLatin1String("hmac(md5)"))
             return new opensslHMACContext(EVP_md5(), this, type);
