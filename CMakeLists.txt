@@ -39,6 +39,7 @@ option(BUILD_TESTS "Create test" ${_qca_build_tests_default})
 option(BUILD_TOOLS "Compile mozcerts and qcatool" ${_qca_build_tools_default})
 set(BUILD_PLUGINS "${_qca_build_plugins_default}" CACHE STRING
     "Plugins for building (also possible values: none, all and auto)")
+option(BUILD_OSSL_STATIC_PROVIDER "Build qca-ossl-provider for static QCA consumers" ON)
 # BUILD_SHARED_LIBS is cmake variable. Need to change default value.
 option(BUILD_SHARED_LIBS "Build shared library" ON)
 option(DEVELOPER_MODE "Special developer mode" OFF)
@@ -104,6 +105,8 @@ if(NOT BUILD_SHARED_LIBS OR QT_IS_STATIC)
   set(STATIC_PLUGINS ON)
   add_definitions(-DQT_STATICPLUGIN -DQCA_STATIC)
   set(PLUGIN_TYPE "STATIC")
+  # Static QCA may be linked into a shared library.
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 else()
   set(PLUGIN_TYPE "MODULE")
 endif()

@@ -2648,13 +2648,24 @@ public:
 class qca_ossl : public QObject, public QCAPlugin
 {
     Q_OBJECT
+#ifndef QCA_OSSL_NO_QT_PLUGIN
     Q_PLUGIN_METADATA(IID QCA_PLUGIN_IID)
     Q_INTERFACES(QCAPlugin)
+#endif
 public:
     Provider *createProvider() override
     {
         return new opensslProvider;
     }
 };
+
+// Static consumers cannot use the Qt plugin loader. They link this factory
+// and register the provider with QCA::insertProvider(). This file is also
+// compiled for qca-ossl-provider without Q_PLUGIN_METADATA, so its object
+// does not carry a second .qtmetadata section into the consumer.
+extern "C" Q_DECL_EXPORT QCA::Provider *qca_ossl_create_provider()
+{
+    return new opensslProvider;
+}
 
 #include "qca-ossl.moc"

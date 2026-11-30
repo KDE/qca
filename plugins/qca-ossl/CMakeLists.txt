@@ -103,6 +103,22 @@ if(TARGET OpenSSL::SSL AND TARGET OpenSSL::Crypto)
     target_link_libraries(qca-ossl ws2_32 crypt32 advapi32 user32 bcrypt)
   endif()
 
+  if(PLUGIN_TYPE STREQUAL "STATIC" AND BUILD_OSSL_STATIC_PROVIDER)
+    # Static providers for external consumers. Unlike qca-ossl this target
+    # has no Qt plugin class, so linking it does not add a second
+    # .qtmetadata section to the consumer.
+    add_library(qca-ossl-provider STATIC ${QCA_OSSL_SOURCES})
+    set_target_properties(qca-ossl-provider PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_compile_definitions(qca-ossl-provider PRIVATE
+      QCA_OSSL_NO_QT_PLUGIN ${QCA_OSSL_COMPILE_DEFINITIONS})
+    target_link_libraries(qca-ossl-provider Qt${QT_MAJOR_VERSION}::Core)
+    target_link_libraries(qca-ossl-provider ${QCA_LIB_NAME})
+    target_link_libraries(qca-ossl-provider OpenSSL::SSL OpenSSL::Crypto)
+    if(WIN32)
+      target_link_libraries(qca-ossl-provider ws2_32 crypt32 advapi32 user32 bcrypt)
+    endif()
+  endif()
+
   if(NOT DEVELOPER_MODE)
     install(TARGETS qca-ossl
             LIBRARY DESTINATION "${QCA_CRYPTO_INSTALL_DIR}"
@@ -110,6 +126,11 @@ if(TARGET OpenSSL::SSL AND TARGET OpenSSL::Crypto)
             RUNTIME DESTINATION "${QCA_CRYPTO_INSTALL_DIR}")
 
     install_pdb(qca-ossl ${QCA_CRYPTO_INSTALL_DIR})
+
+    if(PLUGIN_TYPE STREQUAL "STATIC" AND BUILD_OSSL_STATIC_PROVIDER)
+      install(TARGETS qca-ossl-provider
+              ARCHIVE DESTINATION "${QCA_CRYPTO_INSTALL_DIR}")
+    endif()
   endif()
 
 else()
