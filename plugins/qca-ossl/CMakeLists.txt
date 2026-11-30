@@ -76,8 +76,9 @@ if(TARGET OpenSSL::SSL AND TARGET OpenSSL::Crypto)
       dsakey.h
       dhkey.cpp
       dhkey.h
-      evpkey.cpp
-      evpkey.h
+      digestsignature.cpp
+      digestsignature.h
+      keycontext.h
       )
 
   add_library(qca-ossl ${PLUGIN_TYPE} ${QCA_OSSL_SOURCES})

@@ -14,6 +14,7 @@ private Q_SLOTS:
     void wrongSchemeAndTampering();
     void pemAndDerRoundtrip();
     void generatesEd25519();
+    void copiedKeyLifetime();
 private:
     QCA::Initializer _qca;
     static QCA::SignatureAlgorithm algorithm()
@@ -125,6 +126,26 @@ void Ed25519UnitTest::generatesEd25519()
     QByteArray sig = key.signMessage(data, algorithm());
     QCOMPARE(sig.size(), 64);
     QVERIFY(pub.verifyMessage(data, sig, algorithm()));
+}
+
+void Ed25519UnitTest::copiedKeyLifetime()
+{
+    auto original = privateKey();
+    QVERIFY(!original.isNull());
+    auto copy = original;
+    copy.context();
+    auto pub = original.toPublicKey();
+    original = QCA::PrivateKey();
+    QVERIFY(!copy.isNull());
+    QVERIFY(copy.isPrivate());
+    QVERIFY(!pub.isPrivate());
+    const QByteArray message("independent native key lifetime");
+    const auto sig = copy.signMessage(message, algorithm());
+    QCOMPARE(sig.size(), 64);
+    QVERIFY(pub.verifyMessage(message, sig, algorithm()));
+    const QByteArray changedMessage = message + "changed";
+    QVERIFY(!pub.verifyMessage(changedMessage, sig, algorithm()));
+    QVERIFY(pub.verifyMessage(message, sig, algorithm()));
 }
 
 QTEST_APPLESS_MAIN(Ed25519UnitTest)

@@ -20,7 +20,7 @@
  *
  */
 
-#include "evpkey.h"
+#include "digestsignature.h"
 #include "keyutils.h"
 
 #include <openssl/rsa.h>
@@ -93,159 +93,116 @@ static bool rsaRawVerifyRecover(EVP_PKEY *pkey, const SecureArray &signature, Se
 }
 } // namespace
 
-EVPKey::EVPKey()
+void DigestSignature::clear()
 {
-    pkey     = nullptr;
-    raw_type = false;
-    state    = Idle;
-    mdctx    = EVP_MD_CTX_new();
-}
-
-EVPKey::EVPKey(const EVPKey &from)
-{
-    pkey = from.pkey;
-    if (pkey)
-        EVP_PKEY_up_ref(pkey);
-    raw_type = false;
-    state    = Idle;
-    mdctx    = EVP_MD_CTX_new();
-    EVP_MD_CTX_copy(mdctx, from.mdctx);
-}
-
-EVPKey::~EVPKey()
-{
-    reset();
-    EVP_MD_CTX_free(mdctx);
-}
-
-void EVPKey::reset()
-{
-    EVP_PKEY_free(pkey);
-    pkey = nullptr;
     raw.clear();
     raw_type = false;
+    state = Idle;
+    if (mdctx_ && EVP_MD_CTX_reset(mdctx_.get()) != 1)
+        mdctx_.reset();
 }
 
-void EVPKey::startSign(const EVP_MD *type)
+bool DigestSignature::ensureDigestContext()
 {
-    state = SignActive;
-    if (!type) {
-        raw_type = true;
-        raw.clear();
-    } else {
-        raw_type = false;
-        EVP_MD_CTX_init(mdctx);
-        if (!EVP_SignInit_ex(mdctx, type, nullptr))
-            state = SignError;
+    if (!mdctx_)
+        mdctx_.reset(EVP_MD_CTX_new());
+    return bool(mdctx_);
+}
+
+void DigestSignature::startSign(EVP_PKEY *key, const EVP_MD *type)
+{
+    clear();
+    if (!key) {
+        state = SignError;
+        return;
     }
+    state = SignActive;
+    raw_type = !type;
+    if (type && (!ensureDigestContext() || EVP_SignInit_ex(mdctx_.get(), type, nullptr) != 1))
+        startSignError();
 }
 
-void EVPKey::startSignError()
+void DigestSignature::startSignError()
 {
-    raw_type = false;
-    raw.clear();
+    clear();
     state = SignError;
 }
 
-void EVPKey::startVerify(const EVP_MD *type)
+void DigestSignature::startVerify(EVP_PKEY *key, const EVP_MD *type)
 {
-    state = VerifyActive;
-    if (!type) {
-        raw_type = true;
-        raw.clear();
-    } else {
-        raw_type = false;
-        EVP_MD_CTX_init(mdctx);
-        if (!EVP_VerifyInit_ex(mdctx, type, nullptr))
-            state = VerifyError;
+    clear();
+    if (!key) {
+        state = VerifyError;
+        return;
     }
+    state = VerifyActive;
+    raw_type = !type;
+    if (type && (!ensureDigestContext() || EVP_VerifyInit_ex(mdctx_.get(), type, nullptr) != 1))
+        startVerifyError();
 }
 
-void EVPKey::startVerifyError()
+void DigestSignature::startVerifyError()
 {
-    raw_type = false;
-    raw.clear();
+    clear();
     state = VerifyError;
 }
 
-void EVPKey::update(const MemoryRegion &in)
+void DigestSignature::update(const MemoryRegion &in)
 {
-    if (state == SignActive) {
-        if (raw_type)
+    if (state == SignActive || state == VerifyActive) {
+        if (raw_type) {
             raw += in;
-        else if (!EVP_SignUpdate(mdctx, in.data(), static_cast<unsigned int>(in.size())))
-            state = SignError;
-    } else if (state == VerifyActive) {
-        if (raw_type)
-            raw += in;
-        else if (!EVP_VerifyUpdate(mdctx, in.data(), static_cast<unsigned int>(in.size())))
-            state = VerifyError;
+        } else if (state == SignActive) {
+            if (EVP_SignUpdate(mdctx_.get(), in.data(), static_cast<unsigned int>(in.size())) != 1)
+                startSignError();
+        } else if (EVP_VerifyUpdate(mdctx_.get(), in.data(), static_cast<unsigned int>(in.size())) != 1) {
+            startVerifyError();
+        }
     }
 }
 
-SecureArray EVPKey::endSign()
+SecureArray DigestSignature::endSign(EVP_PKEY *key)
 {
     if (state != SignActive)
         return {};
 
     SecureArray output;
     if (raw_type) {
-        if (EVP_PKEY_id(pkey) != EVP_PKEY_RSA) {
-            state = SignError;
-            return {};
-        }
-
-        output = rsaRawSign(pkey, raw);
-        if (output.isEmpty()) {
-            state = SignError;
-            return {};
-        }
+        if (EVP_PKEY_id(key) == EVP_PKEY_RSA)
+            output = rsaRawSign(key, raw);
     } else {
-        const int maximumSize = EVP_PKEY_size(pkey);
-        if (maximumSize <= 0) {
-            state = SignError;
-            return {};
+        const int maximumSize = EVP_PKEY_size(key);
+        if (maximumSize > 0) {
+            output.resize(maximumSize);
+            unsigned int outputSize = static_cast<unsigned int>(output.size());
+            if (EVP_SignFinal(mdctx_.get(), reinterpret_cast<unsigned char *>(output.data()), &outputSize, key) == 1
+                && outputSize <= static_cast<unsigned int>(output.size()))
+                output.resize(static_cast<int>(outputSize));
+            else
+                output.clear();
         }
-
-        output.resize(maximumSize);
-        unsigned int outputSize = static_cast<unsigned int>(output.size());
-        if (!EVP_SignFinal(mdctx, reinterpret_cast<unsigned char *>(output.data()), &outputSize, pkey)) {
-            state = SignError;
-            return {};
-        }
-        output.resize(static_cast<int>(outputSize));
     }
-
-    state = Idle;
+    clear();
     return output;
 }
 
-bool EVPKey::endVerify(const SecureArray &sig)
+bool DigestSignature::endVerify(EVP_PKEY *key, const SecureArray &sig)
 {
     if (state != VerifyActive)
         return false;
 
+    bool verified = false;
     if (raw_type) {
-        if (EVP_PKEY_id(pkey) != EVP_PKEY_RSA) {
-            state = VerifyError;
-            return false;
-        }
-
         SecureArray recovered;
-        if (!rsaRawVerifyRecover(pkey, sig, &recovered) || recovered != raw) {
-            state = VerifyError;
-            return false;
-        }
-    } else if (EVP_VerifyFinal(mdctx,
-                               reinterpret_cast<const unsigned char *>(sig.data()),
-                               static_cast<unsigned int>(sig.size()),
-                               pkey) != 1) {
-        state = VerifyError;
-        return false;
+        verified = EVP_PKEY_id(key) == EVP_PKEY_RSA
+            && rsaRawVerifyRecover(key, sig, &recovered) && recovered == raw;
+    } else {
+        verified = EVP_VerifyFinal(mdctx_.get(),
+                                   reinterpret_cast<const unsigned char *>(sig.data()),
+                                   static_cast<unsigned int>(sig.size()), key) == 1;
     }
-
-    state = Idle;
-    return true;
+    clear();
+    return verified;
 }
 
 } // namespace opensslQCAPlugin

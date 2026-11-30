@@ -24,6 +24,7 @@
  */
 
 #include <QTest>
+#include <QSignalSpy>
 #include <QtCrypto>
 
 #ifdef QT_STATICPLUGIN
@@ -41,6 +42,8 @@ private Q_SLOTS:
     void testDSA();
     void testDH();
     void testDHDeriveKey();
+    void asyncOpenSSLGeneration_data();
+    void asyncOpenSSLGeneration();
 
 private:
     QCA::Initializer *m_init;
@@ -173,6 +176,62 @@ void KeyGenUnitTest::testDHDeriveKey()
     // Both sides must arrive at the same secret.
     const QCA::SymmetricKey otherSide = theirs.deriveKey(ours.toPublicKey());
     QCOMPARE(shared, otherSide);
+}
+
+void KeyGenUnitTest::asyncOpenSSLGeneration_data()
+{
+    QTest::addColumn<QString>("algorithm");
+    for (const char *name : {"rsa", "dsa", "dh", "ed25519"})
+        QTest::newRow(name) << QString::fromLatin1(name);
+}
+
+void KeyGenUnitTest::asyncOpenSSLGeneration()
+{
+    QFETCH(QString, algorithm);
+    const QString provider = QStringLiteral("qca-ossl");
+    if (!QCA::isSupported(QStringList{algorithm}, provider))
+        QSKIP("OpenSSL algorithm unavailable");
+
+    QCA::KeyGenerator generator;
+    QCA::DLGroup group;
+    if (algorithm == QLatin1String("dsa"))
+        group = generator.createDLGroup(QCA::DSA_1024, provider);
+    else if (algorithm == QLatin1String("dh"))
+        group = generator.createDLGroup(QCA::IETF_2048, provider);
+    if (algorithm == QLatin1String("dsa") || algorithm == QLatin1String("dh"))
+        QVERIFY(!group.isNull());
+
+    auto start = [&](QCA::KeyGenerator &g) {
+        g.setBlockingEnabled(false);
+        if (algorithm == QLatin1String("rsa"))
+            return g.createRSA(1024, 65537, provider);
+        if (algorithm == QLatin1String("dsa"))
+            return g.createDSA(group, provider);
+        if (algorithm == QLatin1String("dh"))
+            return g.createDH(group, provider);
+        return g.createEd25519(provider);
+    };
+
+    QSignalSpy finished(&generator, &QCA::KeyGenerator::finished);
+    QVERIFY(start(generator).isNull());
+    QVERIFY(generator.isBusy());
+    QTRY_COMPARE(finished.count(), 1);
+    QVERIFY(!generator.isBusy());
+    const auto key = generator.key();
+    QVERIFY(!key.isNull());
+    QVERIFY(key.isPrivate());
+    const auto publicKey = key.toPublicKey();
+    QVERIFY(!publicKey.isNull());
+    QVERIFY(!publicKey.isPrivate());
+
+    // Destroy the generator while its completion is still pending.
+    {
+        QCA::KeyGenerator abandoned;
+        QVERIFY(start(abandoned).isNull());
+        QVERIFY(abandoned.isBusy());
+    }
+    QCoreApplication::processEvents();
+    QCOMPARE(finished.count(), 1);
 }
 
 QTEST_MAIN(KeyGenUnitTest)

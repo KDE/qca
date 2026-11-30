@@ -68,6 +68,18 @@ using BnCtxPtr   = std::unique_ptr<BN_CTX, BnCtxDeleter>;
 using PkeyPtr    = std::unique_ptr<EVP_PKEY, PkeyDeleter>;
 using PkeyCtxPtr = std::unique_ptr<EVP_PKEY_CTX, PkeyCtxDeleter>;
 
+struct MdCtxDeleter
+{
+    void operator()(EVP_MD_CTX *pointer) const { EVP_MD_CTX_free(pointer); }
+};
+using MdCtxPtr = std::unique_ptr<EVP_MD_CTX, MdCtxDeleter>;
+
+// Retain an independent reference without copying the key material.
+inline PkeyPtr retainPkey(EVP_PKEY *key)
+{
+    return PkeyPtr(key && EVP_PKEY_up_ref(key) == 1 ? key : nullptr);
+}
+
 EVP_PKEY_CTX *newPkeyContext(EVP_PKEY *pkey);
 const EVP_MD *signatureDigestToEvp(QCA::SignatureDigest digest, bool legacyProviderAvailable);
 

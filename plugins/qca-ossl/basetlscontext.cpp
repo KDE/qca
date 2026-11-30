@@ -824,7 +824,7 @@ bool BaseOsslTLSContext::applyCertificate()
             delete pk;
             return false;
         }
-        pk->k = k;
+        pk->setKey(k);
         nkey.change(pk);
     }
 

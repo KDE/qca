@@ -22,7 +22,8 @@
 
 #pragma once
 
-#include "evpkey.h"
+#include "keycontext.h"
+#include "digestsignature.h"
 #include "qcaprovider.h"
 
 #include <openssl/dsa.h>
@@ -31,29 +32,14 @@ using namespace QCA;
 namespace opensslQCAPlugin {
 
 // DSA uses SignatureAlgorithm to select the digest; the scheme must be SignatureScheme::DSA.
-class DSAKeyMaker;
-class DSAKey : public DSAContext
+class DSAKey final : public KeyContext<DSAKey, DSAContext, PKey::DSA>
 {
-    Q_OBJECT
+    using Base = KeyContext<DSAKey, DSAContext, PKey::DSA>;
+    friend Base;
+
 public:
-    EVPKey       evp;
-    DSAKeyMaker *keymaker;
-    bool         wasBlocking;
-    bool         transformsig;
-    bool         sec;
-
-    DSAKey(Provider *p);
-    DSAKey(const DSAKey &from);
-    ~DSAKey() override;
-
-    Provider::Context *clone() const override;
-
-    bool       isNull() const override;
-    PKey::Type type() const override;
-    bool       isPrivate() const override;
-    bool       canExport() const override;
-    void       convertToPublic() override;
-    int        bits() const override;
+    using Base::Base;
+    DSAKey(const DSAKey &from) : Base(from) {}
     void       startSign(SignatureAlgorithm, SignatureFormat format) override;
     void       startVerify(SignatureAlgorithm, SignatureFormat format) override;
     void       update(const MemoryRegion &in) override;
@@ -73,8 +59,10 @@ private:
     void clearRaw();
     bool rawDomainSupported() const;
 
-private Q_SLOTS:
-    void km_finished();
+    EVP_PKEY *publicKey() const;
+    void clearOperation() { clearRaw(); signature_.clear(); }
+    DigestSignature signature_;
+    bool transformsig = false;
 };
 
 }

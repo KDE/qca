@@ -4,27 +4,22 @@
  */
 #pragma once
 
-#include "qcaprovider.h"
+#include "keycontext.h"
 
 #include <openssl/evp.h>
 
 namespace opensslQCAPlugin {
 
 #ifdef EVP_PKEY_ED25519
-class Ed25519Key final : public QCA::Ed25519Context
+class Ed25519Key final : public KeyContext<Ed25519Key, QCA::Ed25519Context, QCA::PKey::Ed25519>
 {
-public:
-    // Takes ownership of the supplied EVP_PKEY.
-    Ed25519Key(QCA::Provider *provider, EVP_PKEY *key, bool isPrivate);
-    ~Ed25519Key() override;
+    using Base = KeyContext<Ed25519Key, QCA::Ed25519Context, QCA::PKey::Ed25519>;
+    friend Base;
 
-    QCA::Provider::Context *clone() const override;
-    bool isNull() const override;
-    QCA::PKey::Type type() const override;
-    bool isPrivate() const override;
-    bool canExport() const override;
-    void convertToPublic() override;
-    int bits() const override;
+public:
+    using Base::Base;
+    Ed25519Key(const Ed25519Key &from) : Base(from) {}
+    bool canExport() const override { return !isNull(); }
     void createPrivate(bool block) override;
 
     void startSign(QCA::SignatureAlgorithm alg, QCA::SignatureFormat format) override;
@@ -33,14 +28,12 @@ public:
     QByteArray endSign() override;
     bool endVerify(const QByteArray &signature) override;
 
-    EVP_PKEY *pkey() const { return _key; }
-
 private:
     enum class Operation { Idle, Signing, Verifying, Error };
-    EVP_PKEY *_key = nullptr;
-    bool _private = false;
+    EVP_PKEY *publicKey() const;
+    void clearOperation() { _message.clear(); _operation = Operation::Idle; }
     Operation _operation = Operation::Idle;
-    QByteArray _message;
+    QCA::SecureArray _message;
 };
 #endif
 

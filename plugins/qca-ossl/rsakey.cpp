@@ -296,107 +296,14 @@ rsaOperation(EVP_PKEY *pkey, RsaOperation operation, const SecureArray &input, i
 }
 } // end of anonymous namespace
 
-class RSAKeyMaker : public QThread
+EVP_PKEY *RSAKey::publicKey() const
 {
-    Q_OBJECT
-public:
-    EVP_PKEY *result;
-    int       bits, exp;
-
-    RSAKeyMaker(int _bits, int _exp, QObject *parent = nullptr)
-        : QThread(parent)
-        , result(nullptr)
-        , bits(_bits)
-        , exp(_exp)
-    {
-    }
-
-    ~RSAKeyMaker() override
-    {
-        wait();
-        EVP_PKEY_free(result);
-    }
-
-    void run() override
-    {
-        result = generateRsaKey(bits, exp);
-    }
-
-    EVP_PKEY *takeResult()
-    {
-        EVP_PKEY *pkey = result;
-        result         = nullptr;
-        return pkey;
-    }
-};
-
-RSAKey::RSAKey(Provider *p)
-    : RSAContext(p)
-{
-    keymaker = nullptr;
-    sec      = false;
-}
-
-RSAKey::RSAKey(const RSAKey &from)
-    : RSAContext(from.provider())
-    , evp(from.evp)
-{
-    keymaker = nullptr;
-    sec      = from.sec;
-}
-
-RSAKey::~RSAKey()
-{
-    delete keymaker;
-}
-
-Provider::Context *RSAKey::clone() const
-{
-    return new RSAKey(*this);
-}
-
-bool RSAKey::isNull() const
-{
-    return (evp.pkey ? false : true);
-}
-
-PKey::Type RSAKey::type() const
-{
-    return PKey::RSA;
-}
-
-bool RSAKey::isPrivate() const
-{
-    return sec;
-}
-
-bool RSAKey::canExport() const
-{
-    return true;
-}
-
-void RSAKey::convertToPublic()
-{
-    if (!sec)
-        return;
-
-    EVP_PKEY *publicKey = rsaPublicKey(n(), e());
-    if (!publicKey)
-        return;
-
-    evp.reset();
-    evp.pkey = publicKey;
-    sec      = false;
-}
-
-int RSAKey::bits() const
-{
-    return EVP_PKEY_bits(evp.pkey);
+    return rsaPublicKey(n(), e());
 }
 
 int RSAKey::maximumEncryptSize(EncryptionAlgorithm alg) const
 {
-    const int keySize = evp.pkey ? EVP_PKEY_size(evp.pkey) : 0;
+    const int keySize = pkey() ? EVP_PKEY_size(pkey()) : 0;
     if (keySize <= 0)
         return 0;
 
@@ -446,7 +353,7 @@ SecureArray RSAKey::encrypt(const SecureArray &in, EncryptionAlgorithm alg)
 
     SecureArray        result;
     const RsaOperation operation = isPrivate() ? RsaOperation::PrivateEncrypt : RsaOperation::PublicEncrypt;
-    if (!rsaOperation(evp.pkey, operation, buf, padding, &result))
+    if (!rsaOperation(pkey(), operation, buf, padding, &result))
         return {};
 
     return result;
@@ -475,78 +382,67 @@ bool RSAKey::decrypt(const SecureArray &in, SecureArray *out, EncryptionAlgorith
     }
 
     const RsaOperation operation = isPrivate() ? RsaOperation::PrivateDecrypt : RsaOperation::PublicDecrypt;
-    return rsaOperation(evp.pkey, operation, in, padding, out);
+    return rsaOperation(pkey(), operation, in, padding, out);
 }
 
 void RSAKey::startSign(SignatureAlgorithm alg, SignatureFormat)
 {
     if (alg.scheme != SignatureScheme::RSA_PKCS1v15) {
-        evp.startSignError();
+        signature_.startSignError();
         return;
     }
 
     if (alg.digest == SignatureDigest::None) {
-        evp.startSign(nullptr);
+        signature_.startSign(pkey(), nullptr);
         return;
     }
 
     const EVP_MD *md = signatureDigestToEvp(alg.digest, s_legacyProviderAvailable);
     if (!md) {
-        evp.startSignError();
+        signature_.startSignError();
         return;
     }
-    evp.startSign(md);
+    signature_.startSign(pkey(), md);
 }
 
 void RSAKey::startVerify(SignatureAlgorithm alg, SignatureFormat)
 {
     if (alg.scheme != SignatureScheme::RSA_PKCS1v15) {
-        evp.startVerifyError();
+        signature_.startVerifyError();
         return;
     }
 
     if (alg.digest == SignatureDigest::None) {
-        evp.startVerify(nullptr);
+        signature_.startVerify(pkey(), nullptr);
         return;
     }
 
     const EVP_MD *md = signatureDigestToEvp(alg.digest, s_legacyProviderAvailable);
     if (!md) {
-        evp.startVerifyError();
+        signature_.startVerifyError();
         return;
     }
-    evp.startVerify(md);
+    signature_.startVerify(pkey(), md);
 }
 
 void RSAKey::update(const MemoryRegion &in)
 {
-    evp.update(in);
+    signature_.update(in);
 }
 
 QByteArray RSAKey::endSign()
 {
-    return evp.endSign().toByteArray();
+    return signature_.endSign(pkey()).toByteArray();
 }
 
 bool RSAKey::endVerify(const QByteArray &sig)
 {
-    return evp.endVerify(sig);
+    return signature_.endVerify(pkey(), sig);
 }
 
 void RSAKey::createPrivate(int bits, int exp, bool block)
 {
-    evp.reset();
-    sec = false;
-
-    keymaker    = new RSAKeyMaker(bits, exp, !block ? this : nullptr);
-    wasBlocking = block;
-    if (block) {
-        keymaker->run();
-        km_finished();
-    } else {
-        connect(keymaker, &RSAKeyMaker::finished, this, &RSAKey::km_finished);
-        keymaker->start();
-    }
+    generateKey([bits, exp] { return generateRsaKey(bits, exp); }, block);
 }
 
 void RSAKey::createPrivate(const BigInteger &n,
@@ -555,28 +451,20 @@ void RSAKey::createPrivate(const BigInteger &n,
                            const BigInteger &q,
                            const BigInteger &d)
 {
-    evp.reset();
-    sec = false;
-
-    evp.pkey = rsaPrivateKey(n, e, p, q, d);
-    if (evp.pkey)
-        sec = true;
+    setKey(rsaPrivateKey(n, e, p, q, d), true);
 }
 
 void RSAKey::createPublic(const BigInteger &n, const BigInteger &e)
 {
-    evp.reset();
-    sec = false;
-
-    evp.pkey = rsaPublicKey(n, e);
+    setKey(rsaPublicKey(n, e), false);
 }
 
 BigInteger RSAKey::n() const
 {
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
-    return pkeyBnParameter(evp.pkey, OSSL_PKEY_PARAM_RSA_N, false);
+    return pkeyBnParameter(pkey(), OSSL_PKEY_PARAM_RSA_N, false);
 #else
-    const RSA    *rsa = EVP_PKEY_get0_RSA(evp.pkey);
+    const RSA    *rsa = EVP_PKEY_get0_RSA(pkey());
     const BIGNUM *bnn = nullptr;
     RSA_get0_key(rsa, &bnn, nullptr, nullptr);
     return bn2bi(bnn);
@@ -586,9 +474,9 @@ BigInteger RSAKey::n() const
 BigInteger RSAKey::e() const
 {
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
-    return pkeyBnParameter(evp.pkey, OSSL_PKEY_PARAM_RSA_E, false);
+    return pkeyBnParameter(pkey(), OSSL_PKEY_PARAM_RSA_E, false);
 #else
-    const RSA    *rsa = EVP_PKEY_get0_RSA(evp.pkey);
+    const RSA    *rsa = EVP_PKEY_get0_RSA(pkey());
     const BIGNUM *bne = nullptr;
     RSA_get0_key(rsa, nullptr, &bne, nullptr);
     return bn2bi(bne);
@@ -598,9 +486,9 @@ BigInteger RSAKey::e() const
 BigInteger RSAKey::p() const
 {
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
-    return pkeyBnParameter(evp.pkey, OSSL_PKEY_PARAM_RSA_FACTOR1, true);
+    return pkeyBnParameter(pkey(), OSSL_PKEY_PARAM_RSA_FACTOR1, true);
 #else
-    const RSA    *rsa = EVP_PKEY_get0_RSA(evp.pkey);
+    const RSA    *rsa = EVP_PKEY_get0_RSA(pkey());
     const BIGNUM *bnp = nullptr;
     RSA_get0_factors(rsa, &bnp, nullptr);
     return bn2bi(bnp);
@@ -610,9 +498,9 @@ BigInteger RSAKey::p() const
 BigInteger RSAKey::q() const
 {
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
-    return pkeyBnParameter(evp.pkey, OSSL_PKEY_PARAM_RSA_FACTOR2, true);
+    return pkeyBnParameter(pkey(), OSSL_PKEY_PARAM_RSA_FACTOR2, true);
 #else
-    const RSA    *rsa = EVP_PKEY_get0_RSA(evp.pkey);
+    const RSA    *rsa = EVP_PKEY_get0_RSA(pkey());
     const BIGNUM *bnq = nullptr;
     RSA_get0_factors(rsa, nullptr, &bnq);
     return bn2bi(bnq);
@@ -622,33 +510,15 @@ BigInteger RSAKey::q() const
 BigInteger RSAKey::d() const
 {
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
-    return pkeyBnParameter(evp.pkey, OSSL_PKEY_PARAM_RSA_D, true);
+    return pkeyBnParameter(pkey(), OSSL_PKEY_PARAM_RSA_D, true);
 #else
-    const RSA    *rsa = EVP_PKEY_get0_RSA(evp.pkey);
+    const RSA    *rsa = EVP_PKEY_get0_RSA(pkey());
     const BIGNUM *bnd = nullptr;
     RSA_get0_key(rsa, nullptr, nullptr, &bnd);
     return bn2bi(bnd);
 #endif
 }
 
-void RSAKey::km_finished()
-{
-    EVP_PKEY *pkey = keymaker->takeResult();
-    if (wasBlocking)
-        delete keymaker;
-    else
-        keymaker->deleteLater();
-    keymaker = nullptr;
-
-    if (pkey) {
-        evp.pkey = pkey;
-        sec      = true;
-    }
-
-    if (!wasBlocking)
-        emit finished();
-}
 
 }
 
-#include "rsakey.moc"

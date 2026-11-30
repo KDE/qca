@@ -179,6 +179,14 @@ void RSAUnitTest::testSignatureAlgorithms()
     const QCA::SignatureAlgorithm wrongScheme {QCA::SignatureScheme::DSA, QCA::SignatureDigest::SHA256};
     QVERIFY(privateKey.signMessage(message, wrongScheme).isEmpty());
     QVERIFY(!publicKey.verifyMessage(message, signature, wrongScheme));
+
+    // Repeat a valid operation after failure, then detach and release the
+    // original private key. The retained native key must remain usable.
+    QCA::PrivateKey copy = privateKey;
+    copy.context();
+    privateKey = QCA::PrivateKey();
+    QCOMPARE(copy.signMessage(message, algorithm), signature);
+    QVERIFY(publicKey.verifyMessage(message, signature, algorithm));
 }
 
 Q_DECLARE_METATYPE(QCA::EncryptionAlgorithm)

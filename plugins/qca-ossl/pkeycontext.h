@@ -25,6 +25,7 @@
 #include "qcaprovider.h"
 
 #include <openssl/ssl.h>
+#include <memory>
 
 using namespace QCA;
 namespace opensslQCAPlugin {
@@ -36,8 +37,6 @@ class MyPKeyContext : public PKeyContext
 {
     Q_OBJECT
 public:
-    PKeyBase *k;
-
     MyPKeyContext(Provider *p);
     ~MyPKeyContext() override;
 
@@ -61,6 +60,9 @@ public:
     QString         privateToPEM(const SecureArray &passphrase, PBEAlgorithm pbe) const override;
     ConvertResult   privateFromDER(const SecureArray &in, const SecureArray &passphrase) override;
     ConvertResult   privateFromPEM(const QString &s, const SecureArray &passphrase) override;
+
+private:
+    std::unique_ptr<PKeyBase> k;
 };
 
 }

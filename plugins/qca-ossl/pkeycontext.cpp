@@ -105,19 +105,16 @@ static SecureArray bio2buf(BIO *b)
 MyPKeyContext::MyPKeyContext(Provider *p)
     : PKeyContext(p)
 {
-    k = nullptr;
 }
 
-MyPKeyContext::~MyPKeyContext()
-{
-    delete k;
-}
+MyPKeyContext::~MyPKeyContext() = default;
 
 Provider::Context *MyPKeyContext::clone() const
 {
-    MyPKeyContext *c = new MyPKeyContext(*this);
-    c->k             = (PKeyBase *)k->clone();
-    return c;
+    auto c = std::make_unique<MyPKeyContext>(provider());
+    if (k)
+        c->setKey(static_cast<PKeyBase *>(k->clone()));
+    return c.release();
 }
 
 QList<PKey::Type> MyPKeyContext::supportedTypes() const
@@ -153,17 +150,18 @@ QList<PBEAlgorithm> MyPKeyContext::supportedPBEAlgorithms() const
 
 PKeyBase *MyPKeyContext::key()
 {
-    return k;
+    return k.get();
 }
 
 const PKeyBase *MyPKeyContext::key() const
 {
-    return k;
+    return k.get();
 }
 
 void MyPKeyContext::setKey(PKeyBase *key)
 {
-    k = key;
+    if (key != k.get())
+        k.reset(key);
 }
 
 bool MyPKeyContext::importKey(const PKeyBase *key)
@@ -174,51 +172,46 @@ bool MyPKeyContext::importKey(const PKeyBase *key)
 
 EVP_PKEY *MyPKeyContext::get_pkey() const
 {
+    if (!k)
+        return nullptr;
     PKey::Type t = k->type();
     if (t == PKey::RSA)
-        return static_cast<RSAKey *>(k)->evp.pkey;
+        return static_cast<RSAKey *>(k.get())->pkey();
     else if (t == PKey::DSA)
-        return static_cast<DSAKey *>(k)->evp.pkey;
+        return static_cast<DSAKey *>(k.get())->pkey();
 #ifdef EVP_PKEY_ED25519
     else if (t == PKey::Ed25519)
-        return static_cast<Ed25519Key *>(k)->pkey();
+        return static_cast<Ed25519Key *>(k.get())->pkey();
 #endif
-    else
-        return static_cast<DHKey *>(k)->evp.pkey;
+    else if (t == PKey::DH)
+        return static_cast<DHKey *>(k.get())->pkey();
+    return nullptr;
 }
 
 PKeyBase *MyPKeyContext::pkeyToBase(EVP_PKEY *pkey, bool sec) const
 {
-    PKeyBase *nk        = nullptr;
-    int       pkey_type = EVP_PKEY_type(EVP_PKEY_id(pkey));
-    if (pkey_type == EVP_PKEY_RSA) {
-        RSAKey *c   = new RSAKey(provider());
-        c->evp.pkey = pkey;
-        c->sec      = sec;
-        nk          = c;
-    } else if (pkey_type == EVP_PKEY_DSA) {
-        DSAKey *c   = new DSAKey(provider());
-        c->evp.pkey = pkey;
-        c->sec      = sec;
-        nk          = c;
-    } else if (pkey_type == EVP_PKEY_DH) {
-        DHKey *c    = new DHKey(provider());
-        c->evp.pkey = pkey;
-        c->sec      = sec;
-        nk          = c;
+    PkeyPtr owned(pkey);
+    if (!owned)
+        return nullptr;
+    const int type = EVP_PKEY_type(EVP_PKEY_id(owned.get()));
+    if (type == EVP_PKEY_RSA)
+        return new RSAKey(provider(), owned.release(), sec);
+    if (type == EVP_PKEY_DSA)
+        return new DSAKey(provider(), owned.release(), sec);
+    if (type == EVP_PKEY_DH)
+        return new DHKey(provider(), owned.release(), sec);
 #ifdef EVP_PKEY_ED25519
-    } else if (pkey_type == EVP_PKEY_ED25519) {
-        nk = new Ed25519Key(provider(), pkey, sec);
+    if (type == EVP_PKEY_ED25519)
+        return new Ed25519Key(provider(), owned.release(), sec);
 #endif
-    } else {
-        EVP_PKEY_free(pkey);
-    }
-    return nk;
+    return nullptr;
 }
 
 QByteArray MyPKeyContext::publicToDER() const
 {
     EVP_PKEY *pkey = get_pkey();
+    if (!pkey)
+        return {};
 
     int pkey_type = EVP_PKEY_type(EVP_PKEY_id(pkey));
 
@@ -235,6 +228,8 @@ QByteArray MyPKeyContext::publicToDER() const
 QString MyPKeyContext::publicToPEM() const
 {
     EVP_PKEY *pkey = get_pkey();
+    if (!pkey)
+        return {};
 
     int pkey_type = EVP_PKEY_type(EVP_PKEY_id(pkey));
 
@@ -250,8 +245,7 @@ QString MyPKeyContext::publicToPEM() const
 
 ConvertResult MyPKeyContext::publicFromDER(const QByteArray &in)
 {
-    delete k;
-    k = nullptr;
+    k.reset();
 
     BIO *bi = BIO_new(BIO_s_mem());
     BIO_write(bi, in.data(), in.size());
@@ -261,7 +255,7 @@ ConvertResult MyPKeyContext::publicFromDER(const QByteArray &in)
     if (!pkey)
         return ErrorDecode;
 
-    k = pkeyToBase(pkey, false);
+    k.reset(pkeyToBase(pkey, false));
     if (k)
         return ConvertGood;
     else
@@ -270,8 +264,7 @@ ConvertResult MyPKeyContext::publicFromDER(const QByteArray &in)
 
 ConvertResult MyPKeyContext::publicFromPEM(const QString &s)
 {
-    delete k;
-    k = nullptr;
+    k.reset();
 
     const QByteArray in = s.toLatin1();
     BIO             *bi = BIO_new(BIO_s_mem());
@@ -282,7 +275,7 @@ ConvertResult MyPKeyContext::publicFromPEM(const QString &s)
     if (!pkey)
         return ErrorDecode;
 
-    k = pkeyToBase(pkey, false);
+    k.reset(pkeyToBase(pkey, false));
     if (k)
         return ConvertGood;
     else
@@ -303,8 +296,10 @@ SecureArray MyPKeyContext::privateToDER(const SecureArray &passphrase, PBEAlgori
     if (!cipher)
         return SecureArray();
 
-    EVP_PKEY *pkey      = get_pkey();
-    int       pkey_type = EVP_PKEY_type(EVP_PKEY_id(pkey));
+    EVP_PKEY *pkey = get_pkey();
+    if (!pkey)
+        return {};
+    int pkey_type = EVP_PKEY_type(EVP_PKEY_id(pkey));
 
     // OpenSSL does not have DH import/export support
     if (pkey_type == EVP_PKEY_DH)
@@ -333,8 +328,10 @@ QString MyPKeyContext::privateToPEM(const SecureArray &passphrase, PBEAlgorithm 
     if (!cipher)
         return QString();
 
-    EVP_PKEY *pkey      = get_pkey();
-    int       pkey_type = EVP_PKEY_type(EVP_PKEY_id(pkey));
+    EVP_PKEY *pkey = get_pkey();
+    if (!pkey)
+        return {};
+    int pkey_type = EVP_PKEY_type(EVP_PKEY_id(pkey));
 
     // OpenSSL does not have DH import/export support
     if (pkey_type == EVP_PKEY_DH)
@@ -351,8 +348,7 @@ QString MyPKeyContext::privateToPEM(const SecureArray &passphrase, PBEAlgorithm 
 
 ConvertResult MyPKeyContext::privateFromDER(const SecureArray &in, const SecureArray &passphrase)
 {
-    delete k;
-    k = nullptr;
+    k.reset();
 
     EVP_PKEY *pkey;
     if (!passphrase.isEmpty())
@@ -363,7 +359,7 @@ ConvertResult MyPKeyContext::privateFromDER(const SecureArray &in, const SecureA
     if (!pkey)
         return ErrorDecode;
 
-    k = pkeyToBase(pkey, true);
+    k.reset(pkeyToBase(pkey, true));
     if (k)
         return ConvertGood;
     else
@@ -372,8 +368,7 @@ ConvertResult MyPKeyContext::privateFromDER(const SecureArray &in, const SecureA
 
 ConvertResult MyPKeyContext::privateFromPEM(const QString &s, const SecureArray &passphrase)
 {
-    delete k;
-    k = nullptr;
+    k.reset();
 
     const QByteArray in = s.toLatin1();
     BIO             *bi = BIO_new(BIO_s_mem());
@@ -388,7 +383,7 @@ ConvertResult MyPKeyContext::privateFromPEM(const QString &s, const SecureArray 
     if (!pkey)
         return ErrorDecode;
 
-    k = pkeyToBase(pkey, true);
+    k.reset(pkeyToBase(pkey, true));
     if (k)
         return ConvertGood;
     else

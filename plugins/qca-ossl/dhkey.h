@@ -22,7 +22,7 @@
 
 #pragma once
 
-#include "evpkey.h"
+#include "keycontext.h"
 #include "qcaprovider.h"
 
 #include <openssl/dh.h>
@@ -30,27 +30,14 @@
 using namespace QCA;
 namespace opensslQCAPlugin {
 
-class DHKeyMaker;
-class DHKey : public DHContext
+class DHKey final : public KeyContext<DHKey, DHContext, PKey::DH>
 {
-    Q_OBJECT
+    using Base = KeyContext<DHKey, DHContext, PKey::DH>;
+    friend Base;
+
 public:
-    EVPKey      evp;
-    DHKeyMaker *keymaker;
-    bool        wasBlocking;
-    bool        sec;
-
-    DHKey(Provider *p);
-    DHKey(const DHKey &from);
-    ~DHKey() override;
-
-    Provider::Context *clone() const override;
-    bool               isNull() const override;
-    PKey::Type         type() const override;
-    bool               isPrivate() const override;
-    bool               canExport() const override;
-    void               convertToPublic() override;
-    int                bits() const override;
+    using Base::Base;
+    DHKey(const DHKey &from) : Base(from) {}
     SymmetricKey       deriveKey(const PKeyBase &theirs) override;
     void               createPrivate(const DLGroup &domain, bool block) override;
     void               createPrivate(const DLGroup &domain, const BigInteger &y, const BigInteger &x) override;
@@ -60,8 +47,8 @@ public:
     BigInteger y() const override;
     BigInteger x() const override;
 
-private Q_SLOTS:
-    void km_finished();
+private:
+    EVP_PKEY *publicKey() const;
 };
 
 }

@@ -1270,7 +1270,7 @@ public:
                 sk_X509_pop_free(ca, X509_free);
             return ErrorDecode;
         }
-        pk->k = k;
+        pk->setKey(k);
         *priv = pk;
 
         QList<CertContext *> certs;
@@ -1576,7 +1576,7 @@ public:
                 // make a new private key object to hold it
                 MyPKeyContext *pk = new MyPKeyContext(provider());
                 PKeyBase      *k  = pk->pkeyToBase(pkey, true); // does an EVP_PKEY_free()
-                pk->k             = k;
+                pk->setKey(k);
                 key.change(pk);
             }
 

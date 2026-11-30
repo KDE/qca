@@ -189,112 +189,20 @@ static EVP_PKEY *generateDhKey(const DLGroup &domain)
 //----------------------------------------------------------------------------
 // DHKey
 //----------------------------------------------------------------------------
-class DHKeyMaker : public QThread
+EVP_PKEY *DHKey::publicKey() const
 {
-    Q_OBJECT
-public:
-    DLGroup   domain;
-    EVP_PKEY *result;
-
-    DHKeyMaker(const DLGroup &_domain, QObject *parent = nullptr)
-        : QThread(parent)
-        , domain(_domain)
-        , result(nullptr)
-    {
-    }
-
-    ~DHKeyMaker() override
-    {
-        wait();
-        EVP_PKEY_free(result);
-    }
-
-    void run() override
-    {
-        result = generateDhKey(domain);
-    }
-
-    EVP_PKEY *takeResult()
-    {
-        EVP_PKEY *pkey = result;
-        result         = nullptr;
-        return pkey;
-    }
-};
-
-DHKey::DHKey(Provider *p)
-    : DHContext(p)
-{
-    keymaker = nullptr;
-    sec      = false;
-}
-
-DHKey::DHKey(const DHKey &from)
-    : DHContext(from.provider())
-    , evp(from.evp)
-{
-    keymaker = nullptr;
-    sec      = from.sec;
-}
-
-DHKey::~DHKey()
-{
-    delete keymaker;
-}
-
-Provider::Context *DHKey::clone() const
-{
-    return new DHKey(*this);
-}
-
-bool DHKey::isNull() const
-{
-    return !evp.pkey;
-}
-
-PKey::Type DHKey::type() const
-{
-    return PKey::DH;
-}
-
-bool DHKey::isPrivate() const
-{
-    return sec;
-}
-
-bool DHKey::canExport() const
-{
-    return true;
-}
-
-void DHKey::convertToPublic()
-{
-    if (!sec)
-        return;
-
-    EVP_PKEY *publicKey = dhPublicKey(domain(), y());
-    if (!publicKey)
-        return;
-
-    evp.reset();
-    evp.pkey = publicKey;
-    sec      = false;
-}
-
-int DHKey::bits() const
-{
-    return EVP_PKEY_bits(evp.pkey);
+    return dhPublicKey(domain(), y());
 }
 
 SymmetricKey DHKey::deriveKey(const PKeyBase &theirs)
 {
     const auto *peer = static_cast<const DHKey *>(&theirs);
-    if (!evp.pkey || !peer->evp.pkey)
+    if (!pkey() || !peer->pkey())
         return {};
 
-    PkeyCtxPtr context(newPkeyContext(evp.pkey));
+    PkeyCtxPtr context(newPkeyContext(pkey()));
     if (!context || EVP_PKEY_derive_init(context.get()) <= 0 ||
-        EVP_PKEY_derive_set_peer(context.get(), peer->evp.pkey) <= 0)
+        EVP_PKEY_derive_set_peer(context.get(), peer->pkey()) <= 0)
         return {};
 
     size_t outputSize = 0;
@@ -313,44 +221,25 @@ SymmetricKey DHKey::deriveKey(const PKeyBase &theirs)
 
 void DHKey::createPrivate(const DLGroup &domain, bool block)
 {
-    evp.reset();
-    sec = false;
-
-    keymaker    = new DHKeyMaker(domain, !block ? this : nullptr);
-    wasBlocking = block;
-    if (block) {
-        keymaker->run();
-        km_finished();
-    } else {
-        connect(keymaker, &DHKeyMaker::finished, this, &DHKey::km_finished);
-        keymaker->start();
-    }
+    generateKey([domain] { return generateDhKey(domain); }, block);
 }
 
 void DHKey::createPrivate(const DLGroup &domain, const BigInteger &y, const BigInteger &x)
 {
-    evp.reset();
-    sec = false;
-
-    evp.pkey = dhPrivateKey(domain, y, x);
-    if (evp.pkey)
-        sec = true;
+    setKey(dhPrivateKey(domain, y, x), true);
 }
 
 void DHKey::createPublic(const DLGroup &domain, const BigInteger &y)
 {
-    evp.reset();
-    sec = false;
-
-    evp.pkey = dhPublicKey(domain, y);
+    setKey(dhPublicKey(domain, y), false);
 }
 
 DLGroup DHKey::domain() const
 {
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
-    return DLGroup(pkeyBnParameter(evp.pkey, OSSL_PKEY_PARAM_FFC_P), pkeyBnParameter(evp.pkey, OSSL_PKEY_PARAM_FFC_G));
+    return DLGroup(pkeyBnParameter(pkey(), OSSL_PKEY_PARAM_FFC_P), pkeyBnParameter(pkey(), OSSL_PKEY_PARAM_FFC_G));
 #else
-    const DH     *dh = EVP_PKEY_get0_DH(evp.pkey);
+    const DH     *dh = EVP_PKEY_get0_DH(pkey());
     const BIGNUM *p  = nullptr;
     const BIGNUM *g  = nullptr;
     DH_get0_pqg(dh, &p, nullptr, &g);
@@ -361,9 +250,9 @@ DLGroup DHKey::domain() const
 BigInteger DHKey::y() const
 {
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
-    return pkeyBnParameter(evp.pkey, OSSL_PKEY_PARAM_PUB_KEY);
+    return pkeyBnParameter(pkey(), OSSL_PKEY_PARAM_PUB_KEY);
 #else
-    const DH     *dh        = EVP_PKEY_get0_DH(evp.pkey);
+    const DH     *dh        = EVP_PKEY_get0_DH(pkey());
     const BIGNUM *publicKey = nullptr;
     DH_get0_key(dh, &publicKey, nullptr);
     return bn2bi(publicKey);
@@ -373,33 +262,15 @@ BigInteger DHKey::y() const
 BigInteger DHKey::x() const
 {
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
-    return pkeyBnParameter(evp.pkey, OSSL_PKEY_PARAM_PRIV_KEY, true);
+    return pkeyBnParameter(pkey(), OSSL_PKEY_PARAM_PRIV_KEY, true);
 #else
-    const DH     *dh         = EVP_PKEY_get0_DH(evp.pkey);
+    const DH     *dh         = EVP_PKEY_get0_DH(pkey());
     const BIGNUM *privateKey = nullptr;
     DH_get0_key(dh, nullptr, &privateKey);
     return bn2bi(privateKey);
 #endif
 }
 
-void DHKey::km_finished()
-{
-    EVP_PKEY *pkey = keymaker->takeResult();
-    if (wasBlocking)
-        delete keymaker;
-    else
-        keymaker->deleteLater();
-    keymaker = nullptr;
-
-    if (pkey) {
-        evp.pkey = pkey;
-        sec      = true;
-    }
-
-    if (!wasBlocking)
-        emit finished();
-}
 
 } // namespace opensslQCAPlugin
 
-#include "dhkey.moc"
