@@ -34,15 +34,19 @@ footer{border-top:1px solid #80808055;font-size:.9rem}
 <section>
 <h2>What is QCA3?</h2>
 <p>QCA3 (QCA 3.x) is a general-purpose C++ cryptography library based on <a href="https://invent.kde.org/libraries/qca">KDE Qt Cryptographic Architecture (QCA)</a>. It is an independently maintained fork with ABI major 3, not an official KDE QCA 3 release. QCA abstracts cryptographic implementations behind a Qt-oriented public API, allowing applications to select and use providers without binding their code to a particular cryptographic library.</p>
-<h2>Cryptographic features and providers</h2>
+<h2>Why QCA3?</h2>
+<p>QCA3 retains QCA2's provider-based Qt/C++ API for cryptographic primitives, keys, certificates, secure memory, TLS, SASL and other security services. The following are extensions and improvements over the upstream QCA 2.x line:</p>
 <ul>
-<li>Hashing, message authentication, symmetric encryption, public-key operations, certificates and secure memory.</li>
-<li>OpenSSL (<code>qca-ossl</code>) and native Windows CNG/Schannel (<code>qca-wincrypto</code>), with SASL via <code>qca-cyrus-sasl</code> and <code>qca-wingss</code>.</li>
-<li>SHA-3, BLAKE2b, AES-GCM, Ed25519, Argon2id, TLS, DTLS, DTLS-SRTP and channel binding, subject to provider capabilities.</li>
-<li>Native Windows crypto without OpenSSL where supported; Android system trust store support.</li>
-<li>Linux, Windows, macOS and Android CI, including Linux memory and thread sanitizer tests.</li>
+<li><strong>Secure peer-to-peer transport.</strong> Working DTLS in the OpenSSL and Windows Schannel providers, including datagram boundaries and MTU handling, plus DTLS-SRTP (RFC 5764) profile negotiation and key export. These extensions provide the cryptographic transport foundation for WebRTC-style audio/video calls and SCTP data channels, including P2P file transfer.</li>
+<li><strong>Modern authentication.</strong> TLS channel binding (including TLS 1.3 exporter binding where supported) and SCRAM-SHA-1/256/384/512 with their channel-binding (+PLUS) variants through Cyrus SASL.</li>
+<li><strong>Native Windows cryptography without OpenSSL.</strong> The legacy CryptoAPI-based WinCrypto provider has been rewritten around CNG, Crypt32 and Schannel. It now supports a much wider range of operations, including AES-GCM, RSA, DSA, certificate validation, stream TLS and DTLS. Native-only builds can use Cyrus SASL without linking OpenSSL.</li>
+<li><strong>Expanded cryptographic API.</strong> SHA-3 and BLAKE2b hashing, Ed25519 key generation, signing, verification and PEM/DER key I/O in the OpenSSL provider. Qt 6 also gains a QByteArrayView hash-input overload.</li>
+<li><strong>Android system trust.</strong> Use Android's system certificate store through the platform TrustManagerFactory rather than relying on a certificate bundle copied from the build host.</li>
+<li><strong>Independent ABI and deployment.</strong> Distinct library, header, tool and provider paths and incompatible-plugin rejection before loading allow QCA3 to coexist with QCA2. Ready-to-use SDK archives and selected Linux DEB packages simplify deployment.</li>
+<li><strong>Reliability and security maintenance.</strong> Fixes for key-store initialization deadlocks, TLS/DTLS state handling, protected-memory allocation and provider resource lifetime. Continued OpenSSL compatibility work, including OpenSSL 4.x, cross-platform CI and interoperability regression tests.</li>
 </ul>
-<p>Not every provider implements every operation. Query capabilities at runtime and consult the <a href="https://github.com/psi-im/qca/blob/master/docs/wincrypto-audit.md">Windows provider audit</a> and <a href="https://github.com/psi-im/qca/blob/master/plugins/qca-wincrypto/DH.md">native DH limitations</a>. Development features may not yet be included in tagged releases.</p>
+<p>Current development (not yet in the v3.3.0 release): provider-independent Argon2id password-based key derivation, including a portable fallback; native finite-field DH in the Windows provider; and full Linux ASan/LSan/UBSan and TSan test suites with fixes for detected defects.</p>
+<p>DTLS-SRTP exports keying material; SRTP/SRTCP packet protection, ICE and SCTP are outside QCA's scope. Not every provider implements every operation. Query capabilities at runtime and consult the <a href="https://github.com/psi-im/qca/blob/master/docs/wincrypto-audit.md">Windows provider audit</a> and <a href="https://github.com/psi-im/qca/blob/master/plugins/qca-wincrypto/DH.md">native DH limitations</a>.</p>
 </section>
 <section>
 <h2>QCA3 versus QCA2: ABI and migration</h2>
