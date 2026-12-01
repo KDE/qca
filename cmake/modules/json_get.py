@@ -9,7 +9,6 @@ from pathlib import Path
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--cmake", action="store_true", help="use CMake boolean and null representations")
     parser.add_argument("file", type=Path)
     parser.add_argument("path", nargs="*")
     args = parser.parse_args()
@@ -27,10 +26,6 @@ def main():
 
     if isinstance(value, str):
         result = value
-    elif args.cmake and isinstance(value, bool):
-        result = "ON" if value else "OFF"
-    elif args.cmake and value is None:
-        result = ""
     else:
         result = json.dumps(value, ensure_ascii=False)
     sys.stdout.buffer.write(result.encode("utf-8"))

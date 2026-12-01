@@ -30,14 +30,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for legacy in OFF ON; do
-            cmake -DTEST_LEGACY=$legacy -P cmake/tests/test-json-get.cmake
-            if cmake -DTEST_LEGACY=$legacy -DTEST_MISSING=ON -P cmake/tests/test-json-get.cmake > json-error.log 2>&1; then
-              echo "Missing JSON key was accepted" >&2
-              exit 1
-            fi
-            grep -q missing json-error.log
-          done
+          cmake -P cmake/tests/test-json-get.cmake
+          if cmake -DTEST_MISSING=ON -P cmake/tests/test-json-get.cmake > json-error.log 2>&1; then
+            echo "Missing JSON key was accepted" >&2
+            exit 1
+          fi
+          grep -q missing json-error.log
       - name: Test Cyrus bundle preflight
         shell: bash
         run: bash .github/scripts/test-cyrus-bundle-status.sh
