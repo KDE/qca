@@ -196,13 +196,23 @@ EVP_PKEY *DHKey::publicKey() const
 
 SymmetricKey DHKey::deriveKey(const PKeyBase &theirs)
 {
-    const auto *peer = static_cast<const DHKey *>(&theirs);
-    if (!pkey() || !peer->pkey())
+    if (!isPrivate() || isNull() || theirs.isNull() || theirs.type() != PKey::DH)
         return {};
-
+    const auto *peer = dynamic_cast<const DHContext *>(&theirs);
+    if (!peer)
+        return {};
+    const auto ownDomain = domain();
+    const auto peerDomain = peer->domain();
+    if (peerDomain.isNull() || ownDomain.p() != peerDomain.p() || ownDomain.g() != peerDomain.g())
+        return {};
+    PkeyPtr imported;
+    const auto *native = dynamic_cast<const DHKey *>(peer);
+    if (!native)
+        imported.reset(dhPublicKey(peerDomain, peer->y()));
+    EVP_PKEY *peerKey = native ? native->pkey() : imported.get();
     PkeyCtxPtr context(newPkeyContext(pkey()));
-    if (!context || EVP_PKEY_derive_init(context.get()) <= 0 ||
-        EVP_PKEY_derive_set_peer(context.get(), peer->pkey()) <= 0)
+    if (!peerKey || !context || EVP_PKEY_derive_init(context.get()) <= 0 ||
+        EVP_PKEY_derive_set_peer(context.get(), peerKey) <= 0)
         return {};
 
     size_t outputSize = 0;

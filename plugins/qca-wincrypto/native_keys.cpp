@@ -768,7 +768,8 @@ public:
     }
     QList<PKey::Type> supportedTypes() const override
     {
-        return {PKey::RSA, PKey::DSA};
+        return nativeDHAvailable() ? QList<PKey::Type>{PKey::RSA, PKey::DSA, PKey::DH}
+                                   : QList<PKey::Type>{PKey::RSA, PKey::DSA};
     }
     QList<PKey::Type> supportedIOTypes() const override
     {
@@ -806,6 +807,26 @@ public:
                 result->createPrivate(dsa->domain(), dsa->y(), dsa->x());
             else
                 result->createPublic(dsa->domain(), dsa->y());
+            if (result->isNull())
+                return false;
+            _key = std::move(result);
+            return true;
+        }
+        if (key->type() == PKey::DH) {
+            if (!nativeDHAvailable())
+                return false;
+            const auto *dh = dynamic_cast<const DHContext *>(key);
+            if (!dh)
+                return false;
+            if (key->provider() == provider()) {
+                _key.reset(static_cast<PKeyBase *>(key->clone()));
+                return !_key->isNull();
+            }
+            auto result = std::unique_ptr<DHContext>(static_cast<DHContext *>(createDHContext(provider())));
+            if (dh->isPrivate())
+                result->createPrivate(dh->domain(), dh->y(), dh->x());
+            else
+                result->createPublic(dh->domain(), dh->y());
             if (result->isNull())
                 return false;
             _key = std::move(result);

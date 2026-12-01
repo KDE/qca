@@ -9,6 +9,8 @@
 
 namespace wincryptoQCAPlugin {
 QCA::Provider::Context *createRSAContext(QCA::Provider *provider);
+bool nativeDHAvailable();
+QCA::Provider::Context *createDHContext(QCA::Provider *provider);
 QCA::Provider::Context *createPKeyContext(QCA::Provider *provider);
 // The caller must keep the PKeyContext alive while using this borrowed handle.
 NCRYPT_KEY_HANDLE nativePrivateKey(const QCA::PKeyContext &key);

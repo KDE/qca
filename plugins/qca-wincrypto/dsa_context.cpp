@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include "dsa.h"
+#include "native_keys.h"
+#include "../modp_groups.h"
 
 #include <QMetaObject>
 #include <cstring>
@@ -189,11 +191,17 @@ public:
         copy->_group = _group;
         return copy;
     }
-    QList<DLGroupSet> supportedGroupSets() const override { return {DSA_1024}; }
+    QList<DLGroupSet> supportedGroupSets() const override
+    {
+        QList<DLGroupSet> sets {DSA_1024};
+        if (nativeDHAvailable())
+            sets << IETF_1024 << IETF_1536 << IETF_2048 << IETF_4096;
+        return sets;
+    }
     bool isNull() const override { return _group.isNull(); }
     void fetchGroup(DLGroupSet set, bool block) override
     {
-        _group = set == DSA_1024 ? jceGroup() : DLGroup();
+        _group = set == DSA_1024 ? jceGroup() : (nativeDHAvailable() ? QcaInternal::modpGroup(set) : DLGroup());
         if (!block)
             QMetaObject::invokeMethod(this, [this] { emit finished(); }, Qt::QueuedConnection);
     }

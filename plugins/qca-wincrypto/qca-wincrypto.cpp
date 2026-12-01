@@ -1170,6 +1170,8 @@ QStringList WinCryptoProvider::features() const
     list += QStringLiteral("rsa");
     list += QStringLiteral("dsa");
     list += QStringLiteral("dsa-raw");
+    if (nativeDHAvailable())
+        list += QStringLiteral("dh");
     list += QStringLiteral("dlgroup");
     list += QStringLiteral("pkey");
     list += QStringLiteral("info");
@@ -1193,6 +1195,8 @@ Provider::Context *WinCryptoProvider::createContext(const QString &type)
         return createRSAContext(this);
     if (type == QLatin1String("dsa"))
         return createDSAContext(this);
+    if (type == QLatin1String("dh"))
+        return createDHContext(this);
     if (type == QLatin1String("dlgroup"))
         return createDLGroupContext(this);
     if (type == QLatin1String("pkey"))

@@ -48,3 +48,10 @@ if(WINCRYPTO_TEST_OPENSSL_INTEROP)
   set_tests_properties(WinCryptoOpenSSL PROPERTIES TIMEOUT 60 ENVIRONMENT
     "QCA_PLUGIN_PATH=${CMAKE_BINARY_DIR}/lib/${QCA_LIB_NAME};QT_FORCE_STDERR_LOGGING=1")
 endif()
+
+add_executable(wincryptodhunittest wincryptodhunittest.cpp)
+target_link_qca_test_libraries(wincryptodhunittest)
+add_dependencies(wincryptodhunittest qca-wincrypto)
+add_qca_test(wincryptodhunittest "WinCryptoDH")
+set_tests_properties(WinCryptoDH PROPERTIES TIMEOUT 60 ENVIRONMENT
+  "QCA_PLUGIN_PATH=${CMAKE_BINARY_DIR}/lib/${QCA_LIB_NAME};QT_FORCE_STDERR_LOGGING=1")

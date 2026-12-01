@@ -3,7 +3,7 @@
 if(WIN32)
   enable_plugin("wincrypto")
 
-  set(QCA_WINCRYPTO_SOURCES qca-wincrypto.cpp aesmodes.cpp aesmodes.h schannel.cpp native_tls.h native_keys.cpp native_keys.h rsa_codec.cpp rsa_codec.h dsa.cpp dsa.h dsa_context.cpp)
+  set(QCA_WINCRYPTO_SOURCES qca-wincrypto.cpp aesmodes.cpp aesmodes.h schannel.cpp native_tls.h native_keys.cpp native_keys.h rsa_codec.cpp rsa_codec.h dsa.cpp dsa.h dsa_context.cpp dh_context.cpp ../modp_groups.h)
   add_library(qca-wincrypto ${PLUGIN_TYPE} ${QCA_WINCRYPTO_SOURCES})
   target_sources(qca-wincrypto PRIVATE $<TARGET_OBJECTS:qca-portable-argon2id>)
 
