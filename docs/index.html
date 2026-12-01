@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QCA3 — Qt Cryptographic Architecture 3 | C++ cryptography for Qt</title>
+<meta name="description" content="QCA3 (QCA 3.x) is an open-source cryptography library for Qt 5 and Qt 6, with OpenSSL and native Windows CNG providers, TLS, DTLS, SASL, and separate QCA 3 ABI packages.">
+<link rel="canonical" href="https://psi-im.github.io/qca/">
+<meta property="og:title" content="QCA3 — Qt Cryptographic Architecture 3">
+<meta property="og:description" content="Provider-based cryptography for Qt/C++ applications. Download QCA3 SDKs, learn about QCA2 migration, and integrate QCA3 with CMake.">
+<meta property="og:url" content="https://psi-im.github.io/qca/">
+<meta property="og:type" content="website">
+<style>
+:root{color-scheme:light dark;font:16px/1.65 system-ui,sans-serif}
+body{margin:0;background:Canvas;color:CanvasText}
+main,footer{max-width:52rem;margin:auto;padding:1.5rem}
+header{border-bottom:1px solid #80808055;padding-bottom:1.2rem}
+h1{font-size:clamp(2rem,5vw,3rem);line-height:1.15;letter-spacing:-.04em;margin:.5em 0}
+h2{margin-top:2rem;line-height:1.3}
+a{color:LinkText} nav{display:flex;gap:1.2rem;flex-wrap:wrap}
+pre{background:#80808018;border:1px solid #80808055;padding:1rem;border-radius:.4rem;overflow:auto}
+code{font-family:ui-monospace,monospace}
+table{border-collapse:collapse;width:100%} th,td{text-align:left;border-bottom:1px solid #80808055;padding:.5rem}
+footer{border-top:1px solid #80808055;font-size:.9rem}
+</style>
+</head>
+<body><main>
+<header>
+<h1>QCA3 — Qt Cryptographic Architecture 3</h1>
+<p>Open-source, provider-based cryptography for Qt 5 and Qt 6 applications.</p>
+<nav aria-label="Project links"><a href="https://github.com/psi-im/qca">Source code</a><a href="https://github.com/psi-im/qca/releases">Download SDKs</a><a href="https://github.com/psi-im/qca/blob/master/INSTALL">Build instructions</a><a href="https://github.com/psi-im/qca/issues">Issue tracker</a></nav>
+</header>
+<section>
+<h2>What is QCA3?</h2>
+<p>QCA3 (QCA 3.x) is a general-purpose C++ cryptography library based on <a href="https://invent.kde.org/libraries/qca">KDE Qt Cryptographic Architecture (QCA)</a>. It is an independently maintained fork with ABI major 3, not an official KDE QCA 3 release. QCA abstracts cryptographic implementations behind a Qt-oriented public API, allowing applications to select and use providers without binding their code to a particular cryptographic library.</p>
+<h2>Cryptographic features and providers</h2>
+<ul>
+<li>Hashing, message authentication, symmetric encryption, public-key operations, certificates and secure memory.</li>
+<li>OpenSSL (<code>qca-ossl</code>) and native Windows CNG/Schannel (<code>qca-wincrypto</code>), with SASL via <code>qca-cyrus-sasl</code> and <code>qca-wingss</code>.</li>
+<li>SHA-3, BLAKE2b, AES-GCM, Ed25519, Argon2id, TLS, DTLS, DTLS-SRTP and channel binding, subject to provider capabilities.</li>
+<li>Native Windows crypto without OpenSSL where supported; Android system trust store support.</li>
+<li>Linux, Windows, macOS and Android CI, including Linux memory and thread sanitizer tests.</li>
+</ul>
+<p>Not every provider implements every operation. Query capabilities at runtime and consult the <a href="https://github.com/psi-im/qca/blob/master/docs/wincrypto-audit.md">Windows provider audit</a> and <a href="https://github.com/psi-im/qca/blob/master/plugins/qca-wincrypto/DH.md">native DH limitations</a>. Development features may not yet be included in tagged releases.</p>
+</section>
+<section>
+<h2>QCA3 versus QCA2: ABI and migration</h2>
+<p>QCA 3 uses ABI-major-qualified installation names and can coexist with QCA 2. Applications and providers must be built against the same QCA ABI and Qt major version. QCA 3 is not a drop-in binary replacement for QCA 2. Existing source using QCA's API should be checked and rebuilt.</p>
+<table><thead><tr><th scope="col">Qt 6 integration</th><th scope="col">QCA 3 name (default suffix)</th></tr></thead><tbody>
+<tr><td>Library / pkg-config</td><td><code>qca3-qt6</code></td></tr>
+<tr><td>CMake package</td><td><code>Qca3-qt6</code></td></tr>
+<tr><td>CMake target</td><td><code>Qca3::Qca</code></td></tr>
+<tr><td>Tool</td><td><code>qcatool3-qt6</code></td></tr>
+</tbody></table>
+<h2>Use QCA3 with CMake</h2>
+<pre><code>find_package(Qca3-qt6 CONFIG REQUIRED)
+target_link_libraries(my_target PRIVATE Qca3::Qca)</code></pre>
+<p>Include <code>&lt;QtCrypto&gt;</code> and keep a <code>QCA::Initializer</code> alive while using QCA objects. Install the provider required for your application. For Qt 5 with the default suffix use the <code>Qca3-qt5</code> package.</p>
+<h2>Download and install</h2>
+<p><a href="https://github.com/psi-im/qca/releases">QCA3 releases</a> provide source code, selected Linux DEB packages and SDK archives for Windows, macOS and Android. Check the release assets for the desired architecture and Qt version. See the <a href="https://github.com/psi-im/qca/blob/master/INSTALL">installation guide</a> for source builds and provider options.</p>
+<h2>License and development</h2>
+<p>QCA is licensed under the GNU Lesser General Public License (<a href="https://github.com/psi-im/qca/blob/master/COPYING">license text</a>). QCA was originally developed by Justin Karneges. Contributions and reproducible bug reports are welcome at the <a href="https://github.com/psi-im/qca">QCA3 repository</a>.</p>
+</section>
+</main><footer>Qt Cryptographic Architecture 3 · <a href="https://github.com/psi-im/qca">Source and documentation</a></footer></body></html>
