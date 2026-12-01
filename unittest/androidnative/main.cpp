@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: LGPL-2.1-or-later
+#include <QtCrypto>
+#include <QGuiApplication>
+#include <QDebug>
+#include <QElapsedTimer>
+#include <QTimer>
+#include <QtPlugin>
+#include <thread>
+
+Q_IMPORT_PLUGIN(qca_android)
+using namespace QCA;
+
+namespace {
+const QString provider = QStringLiteral("qca-android");
+
+bool check(bool condition, const char *description)
+{
+    if (!condition)
+        qCritical() << "QCA_ANDROID_NATIVE_FAIL:" << description;
+    return condition;
+}
+SecureArray hex(const char *value)
+{
+    return SecureArray(QCA::hexToArray(QString::fromLatin1(value)));
+}
+bool run()
+{
+    Initializer init;
+    if (!check(isSupported("random,sha256,sha512,hmac(sha256),hmac(sha512),aes128-gcm,aes256-gcm", provider),
+               "required native features")
+        || !check(!findProvider(QStringLiteral("qca-ossl")), "no OpenSSL provider"))
+        return false;
+
+    Random random(provider);
+    auto bytes = random.nextBytes(65537);
+    if (!check(bytes.size() == 65537 && bytes != random.nextBytes(65537), "random bytes"))
+        return false;
+
+    Hash hash(QStringLiteral("sha256"), provider);
+    hash.update("a");
+    Hash copy(hash);
+    hash.update("bc");
+    copy.update("bd");
+    Hash expected(QStringLiteral("sha256"), provider);
+    expected.update("abd");
+    if (!check(hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == hash.final(),
+               "SHA-256 known answer")
+        || !check(SecureArray(copy.final()) == expected.final(), "independent digest clone"))
+        return false;
+    // Exercise a reused array with a short tail, repeated short updates,
+    // digest reset and cloning after the scratch array has grown.
+    const QByteArray input(131101, 'x');
+    Hash whole(QStringLiteral("sha256"), provider);
+    whole.update(input);
+    const auto reference = whole.final().toByteArray();
+    Hash split(QStringLiteral("sha256"), provider);
+    QElapsedTimer timer;
+    timer.start();
+    for (int offset = 0; offset < input.size(); offset += 37)
+        split.update(input.mid(offset, 37));
+    const auto elapsed = timer.nsecsElapsed();
+    if (!check(!reference.isEmpty() && split.final().toByteArray() == reference, "reused digest scratch and partial blocks"))
+        return false;
+    whole.update(input.left(65537));
+    Hash fork(whole);
+    whole.update(input.mid(65537));
+    fork.update(input.mid(65537));
+    if (!check(whole.final().toByteArray() == reference && fork.final().toByteArray() == reference, "large digest clone and reset"))
+        return false;
+    qInfo() << "QCA_ANDROID_NATIVE_HASH_37B_NS:" << elapsed << "bytes:" << input.size();
+
+    MessageAuthenticationCode mac(QStringLiteral("hmac(sha256)"), SymmetricKey(SecureArray(20, 0x0b)), provider);
+    mac.update("Hi ");
+    MessageAuthenticationCode macCopy(mac);
+    mac.update("There");
+    macCopy.update("There");
+    auto expectedMac = hex("b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7");
+    if (!check(expectedMac == mac.final() && expectedMac == macCopy.final(), "RFC 4231 HMAC and clone"))
+        return false;
+
+    bool threadOk = false;
+    std::thread worker([&] {
+        Hash workerHash(QStringLiteral("sha256"), provider);
+        workerHash.update("abc");
+        Random workerRandom(provider);
+        threadOk = hex("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == workerHash.final()
+            && workerRandom.nextBytes(17).size() == 17;
+    });
+    worker.join();
+    if (!check(threadOk, "JNI from native thread"))
+        return false;
+
+    const SymmetricKey key{SecureArray(32)};
+    const InitializationVector iv{SecureArray(12)};
+    const SecureArray plain(16);
+    const auto ciphertext = hex("cea7403d4d606b6e074ec5d3baf39d18");
+    const auto tag = hex("d0d1c8a799996bf0265b98b5d48ab919");
+    Cipher enc(QStringLiteral("aes256"), Cipher::GCM, Cipher::NoPadding, Encode, key, iv, AuthTag(16), provider);
+    SecureArray encrypted(enc.update(SecureArray(7)));
+    encrypted += SecureArray(enc.update(SecureArray(9)));
+    encrypted += SecureArray(enc.final());
+    if (!check(enc.ok() && encrypted == ciphertext && enc.tag() == tag, "NIST AES-256-GCM encryption"))
+        return false;
+
+    Cipher dec(QStringLiteral("aes256"), Cipher::GCM, Cipher::NoPadding, Decode, key, iv, AuthTag(tag), provider);
+    auto pending = dec.update(ciphertext);
+    Cipher decCopy(dec);
+    if (!check(dec.ok() && pending.isEmpty(), "no unauthenticated plaintext")
+        || !check(plain == dec.final() && dec.ok() && plain == decCopy.final() && decCopy.ok(), "GCM decryption clone"))
+        return false;
+    auto badTag = tag;
+    badTag[0] ^= 1;
+    Cipher bad(QStringLiteral("aes256"), Cipher::GCM, Cipher::NoPadding, Decode, key, iv, AuthTag(badTag), provider);
+    if (!check(bad.update(ciphertext).isEmpty() && bad.final().isEmpty() && !bad.ok(), "bad tag fails closed"))
+        return false;
+    Cipher invalid(QStringLiteral("aes256"), Cipher::GCM, Cipher::NoPadding, Encode, SymmetricKey(SecureArray(15)),
+                   iv, AuthTag(16), provider);
+    if (!check(invalid.update(plain).isEmpty() && !invalid.ok(), "invalid key rejected"))
+        return false;
+    return true;
+}
+}
+
+int main(int argc, char **argv)
+{
+    QGuiApplication app(argc, argv);
+    QTimer::singleShot(0, &app, [&] {
+        const bool ok = run();
+        if (ok)
+            qInfo() << "QCA_ANDROID_NATIVE_PASS";
+        else
+            qCritical() << "QCA_ANDROID_NATIVE_FAIL";
+        app.exit(ok ? 0 : 1);
+    });
+    return app.exec();
+}

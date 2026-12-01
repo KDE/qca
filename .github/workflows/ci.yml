@@ -605,6 +605,42 @@ jobs:
         run: |
           test -n "$(find build -type f -name '*qca-ossl*.so' -print -quit)"
           test -n "$(find build -type f -name '*qca-cyrus-sasl*.so' -print -quit)"
+      - name: Build native-only Android smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          qt_cmake=$(find "$QT_ROOT_DIR" -type f -name qt-cmake -print -quit)
+          test -n "$qt_cmake"
+          "$qt_cmake" -S . -B build-native -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DANDROID_PLATFORM="android-$ANDROID_API" \
+            -DBUILD_WITH_QT6=ON -DBUILD_SHARED_LIBS=OFF -DLOAD_SHARED_PLUGINS=OFF \
+            -DBUILD_PLUGINS=android -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF \
+            -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE -DQCA_ANDROID_OPENSSL_FETCH=OFF \
+            -DQCA_ANDROID_NATIVE_TEST=ON
+          cmake --build build-native --target qca_android_native_smoke
+          test -n "$(find build-native -name '*qca-android*.a' -print -quit)"
+          test -z "$(find build-native -name '*qca-ossl*' -print -quit)"
+      - name: Package native-only smoke test
+        if: matrix.abi == 'x86_64'
+        shell: bash
+        run: |
+          cmake --build build-native --target qca_android_native_smoke_make_apk
+      - name: Enable KVM for Android emulator
+        if: matrix.abi == 'x86_64'
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Exercise native provider on Android
+        if: matrix.abi == 'x86_64'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: bash unittest/androidnative/run-apk.sh build-native
       - name: Install and relocate SDK
         shell: bash
         run: |

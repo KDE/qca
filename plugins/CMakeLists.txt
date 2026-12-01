@@ -8,6 +8,10 @@ if(WIN32)
   set(PLUGINS "${PLUGINS};wincrypto;wingss" CACHE INTERNAL "")
 endif()
 
+if(ANDROID)
+  set(PLUGINS "${PLUGINS};android" CACHE INTERNAL "")
+endif()
+
 add_subdirectory(portable/argon2id EXCLUDE_FROM_ALL)
 
 # Initialize WITH_${PLUGIN}_PLUGIN cache variables

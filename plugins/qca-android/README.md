@@ -1,0 +1,36 @@
+# Android JCA provider
+
+Provider name: `qca-android`.
+
+Select explicitly with `-DBUILD_PLUGINS=android`. The provider uses the
+Android Java cryptography APIs through JNI, requires no Java companion
+library, Qt Network or separately deployed OpenSSL library, and does not
+change the existing Android default provider selection.
+
+The initial capabilities are SecureRandom, MD5/SHA-1/SHA-2 digests,
+HMAC over cloneable native digests (RFC 2104), and AES-128/192/256-GCM.
+Only algorithms whose native initialization and required cloning or
+encryption/decryption operations succeed are advertised. SHA-224 and
+AES-192 support may vary by device. MD5 and SHA-1 are legacy algorithms.
+
+GCM accepts native-supported nonempty IVs and 12–16-byte tags. Both
+directions buffer at most 16 MiB per message in copy-on-write SecureArray
+storage and emit output at finalization. In particular, decryption never
+returns plaintext before authentication. This initial implementation is
+not intended for arbitrarily large streaming messages. Callers must
+never reuse a GCM nonce with the same key, including across cloned contexts.
+
+JNI class references and method IDs are resolved once per provider instance.
+Digest contexts reuse their cleared Java scratch array across updates and
+reset the digest after finalization; random contexts keep a SecureRandom
+instance. JNIEnv remains thread-local.
+
+Native input/output buffers use QCA SecureArray where sensitive; JNI byte
+arrays owned by the bridge are overwritten before releasing references.
+The VM and JCA implementation may retain internal copies or move objects;
+their memory is not covered by QCA's wiping or page-locking guarantees.
+This provider does not use Android Keystore or promise hardware-backed keys.
+
+TLS, DTLS, asymmetric keys, certificates, other cipher modes and KDFs
+are not yet implemented. They are not advertised. Android API/device
+interoperability needs runtime verification, not merely cross-compilation.
