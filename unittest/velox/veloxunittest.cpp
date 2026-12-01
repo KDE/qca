@@ -474,6 +474,30 @@ private:
     QCA::TLS::IdentityResult m_identityResult;
 };
 
+// QSignalSpy records in the emitting thread. Relay these notifications to
+// the test thread before the spy observes them.
+class ServerSignals : public QObject
+{
+    Q_OBJECT
+public:
+    explicit ServerSignals(LocalSniServer *server)
+    {
+        connect(server, &LocalSniServer::started, this, &ServerSignals::started, Qt::QueuedConnection);
+        connect(server, &LocalSniServer::failed, this, &ServerSignals::failed, Qt::QueuedConnection);
+        connect(server, &LocalSniServer::serverNameReceived, this, &ServerSignals::serverNameReceived,
+                Qt::QueuedConnection);
+        connect(server, &LocalSniServer::channelBindingReceived, this, &ServerSignals::channelBindingReceived,
+                Qt::QueuedConnection);
+        connect(server, &LocalSniServer::connectionError, this, &ServerSignals::connectionError, Qt::QueuedConnection);
+    }
+Q_SIGNALS:
+    void started(quint16 port);
+    void failed(const QString &message);
+    void serverNameReceived(const QString &hostName);
+    void channelBindingReceived(const QString &type, const QByteArray &data);
+    void connectionError(const QString &message);
+};
+
 class VeloxUnitTest : public QObject
 {
     Q_OBJECT
@@ -512,8 +536,9 @@ void VeloxUnitTest::initTestCase()
     connect(m_serverThread, &QThread::started, m_server, &LocalSniServer::start);
     connect(m_serverThread, &QThread::finished, m_server, &QObject::deleteLater);
 
-    QSignalSpy startedSpy(m_server, &LocalSniServer::started);
-    QSignalSpy failedSpy(m_server, &LocalSniServer::failed);
+    ServerSignals relay(m_server);
+    QSignalSpy startedSpy(&relay, &ServerSignals::started);
+    QSignalSpy failedSpy(&relay, &ServerSignals::failed);
 
     m_serverThread->start();
 
@@ -561,9 +586,10 @@ void VeloxUnitTest::sni()
 {
     QFETCH(QString, hostName);
 
-    QSignalSpy serverNameSpy(m_server, &LocalSniServer::serverNameReceived);
-    QSignalSpy channelBindingSpy(m_server, &LocalSniServer::channelBindingReceived);
-    QSignalSpy serverErrorSpy(m_server, &LocalSniServer::connectionError);
+    ServerSignals relay(m_server);
+    QSignalSpy serverNameSpy(&relay, &ServerSignals::serverNameReceived);
+    QSignalSpy channelBindingSpy(&relay, &ServerSignals::channelBindingReceived);
+    QSignalSpy serverErrorSpy(&relay, &ServerSignals::connectionError);
 
     TlsTest client(m_rootCertificate);
     client.start(QHostAddress(QHostAddress::LocalHost).toString(), m_serverPort, hostName);

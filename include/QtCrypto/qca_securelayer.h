@@ -331,7 +331,8 @@ public:
         ErrorCertKeyMismatch, ///< certificate and private key don't match
         ErrorInit,            ///< problem starting up %TLS
         ErrorHandshake,       ///< problem during the negotiation
-        ErrorCrypt            ///< problem at anytime after
+        ErrorCrypt,           ///< problem at anytime after
+        ErrorNone = -1        ///< no error has been reported
     };
 
     /**
@@ -1013,7 +1014,8 @@ public:
     {
         ErrorInit,      ///< problem starting up %SASL
         ErrorHandshake, ///< problem during the authentication process
-        ErrorCrypt      ///< problem at anytime after
+        ErrorCrypt,           ///< problem at anytime after
+        ErrorNone = -1        ///< no error has been reported
     };
 
     /**

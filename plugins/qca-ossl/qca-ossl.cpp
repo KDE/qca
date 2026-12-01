@@ -1373,7 +1373,6 @@ public:
     STACK_OF(X509) * other_certs;
     BIO       *bi;
     int        flags;
-    PKCS7     *p7;
     bool       ok;
     QByteArray out, sig;
 
@@ -1382,6 +1381,8 @@ public:
         , ok(false)
     {
     }
+
+    ~MyMessageContextThread() override { wait(); }
 
 protected:
     static int ssl_error_callback(const char *message, size_t len, void *user_data)
@@ -1399,7 +1400,8 @@ protected:
         X509          *cx = cc->item.cert;
         EVP_PKEY      *kx = kc->get_pkey();
 
-        p7 = PKCS7_sign(cx, kx, other_certs, bi, flags);
+        const std::unique_ptr<PKCS7, decltype(&PKCS7_free)> p7(
+            PKCS7_sign(cx, kx, other_certs, bi, flags), PKCS7_free);
 
         BIO_free(bi);
         sk_X509_pop_free(other_certs, X509_free);
@@ -1409,16 +1411,16 @@ protected:
             BIO *bo;
 
             // BIO *bo = BIO_new(BIO_s_mem());
-            // i2d_PKCS7_bio(bo, p7);
-            // PEM_write_bio_PKCS7(bo, p7);
+            // i2d_PKCS7_bio(bo, p7.get());
+            // PEM_write_bio_PKCS7(bo, p7.get());
             // SecureArray buf = bio2buf(bo);
             // printf("[%s]\n", buf.data());
 
             bo = BIO_new(BIO_s_mem());
             if (format == SecureMessage::Binary)
-                i2d_PKCS7_bio(bo, p7);
+                i2d_PKCS7_bio(bo, p7.get());
             else // Ascii
-                PEM_write_bio_PKCS7(bo, p7);
+                PEM_write_bio_PKCS7(bo, p7.get());
 
             if (SecureMessage::Detached == signMode)
                 sig = bio2ba(bo);
@@ -1471,6 +1473,7 @@ public:
 
     ~MyMessageContext() override
     {
+        delete thread;
     }
 
     Provider::Context *clone() const override
@@ -1672,19 +1675,17 @@ public:
         } else if (op == Verify) {
             // TODO: support non-detached sigs
 
-            BIO *out = BIO_new(BIO_s_mem());
-            BIO *bi  = BIO_new(BIO_s_mem());
+            BIO *bi = BIO_new(BIO_s_mem());
             if (false == sig.isEmpty()) {
                 // We have detached signature
                 BIO_write(bi, sig.data(), sig.size());
             } else {
                 BIO_write(bi, in.data(), in.size());
             }
-            PKCS7 *p7;
-            if (format == SecureMessage::Binary)
-                p7 = d2i_PKCS7_bio(bi, nullptr);
-            else // Ascii
-                p7 = PEM_read_bio_PKCS7(bi, nullptr, passphrase_cb, nullptr);
+            const std::unique_ptr<PKCS7, decltype(&PKCS7_free)> p7(
+                format == SecureMessage::Binary ? d2i_PKCS7_bio(bi, nullptr)
+                                                : PEM_read_bio_PKCS7(bi, nullptr, passphrase_cb, nullptr),
+                PKCS7_free);
             BIO_free(bi);
 
             if (!p7) {
@@ -1695,18 +1696,19 @@ public:
             }
 
             // intermediates/signers that may not be in the blob
-            STACK_OF(X509) *other_certs       = sk_X509_new_null();
+            const auto freeCerts = [](STACK_OF(X509) *certs) { sk_X509_pop_free(certs, X509_free); };
+            const std::unique_ptr<STACK_OF(X509), decltype(freeCerts)> other_certs(sk_X509_new_null(), freeCerts);
             QList<Certificate> untrusted_list = cms->untrustedCerts.certificates();
             const QList<CRL>   untrusted_crls = cms->untrustedCerts.crls(); // we'll use the crls later
             for (int n = 0; n < untrusted_list.count(); ++n) {
                 X509 *x = static_cast<MyCertContext *>(untrusted_list[n].context())->item.cert;
                 X509_up_ref(x);
-                sk_X509_push(other_certs, x);
+                sk_X509_push(other_certs.get(), x);
             }
 
             // get the possible message signers
             QList<Certificate> signers;
-            STACK_OF(X509) *xs = PKCS7_get0_signers(p7, other_certs, 0);
+            STACK_OF(X509) *xs = PKCS7_get0_signers(p7.get(), other_certs.get(), 0);
             if (xs) {
                 for (int n = 0; n < sk_X509_num(xs); ++n) {
                     MyCertContext *cc = new MyCertContext(provider());
@@ -1721,7 +1723,7 @@ public:
 
             // get the rest of the certificates lying around
             QList<Certificate> others;
-            xs = get_pk7_certs(p7); // don't free
+            xs = get_pk7_certs(p7.get()); // don't free
             if (xs) {
                 for (int n = 0; n < sk_X509_num(xs); ++n) {
                     MyCertContext *cc = new MyCertContext(provider());
@@ -1749,7 +1751,7 @@ public:
 
             signerChain = chain;
 
-            X509_STORE              *store     = X509_STORE_new();
+            const std::unique_ptr<X509_STORE, decltype(&X509_STORE_free)> store(X509_STORE_new(), X509_STORE_free);
             const QList<Certificate> cert_list = cms->trustedCerts.certificates();
             QList<CRL>               crl_list  = cms->trustedCerts.crls();
             for (int n = 0; n < cert_list.count(); ++n) {
@@ -1757,13 +1759,13 @@ public:
                 const MyCertContext *cc = static_cast<const MyCertContext *>(cert_list[n].context());
                 X509                *x  = cc->item.cert;
                 // CRYPTO_add(&x->references, 1, CRYPTO_LOCK_X509);
-                X509_STORE_add_cert(store, x);
+                X509_STORE_add_cert(store.get(), x);
             }
             for (int n = 0; n < crl_list.count(); ++n) {
                 const MyCRLContext *cc = static_cast<const MyCRLContext *>(crl_list[n].context());
                 X509_CRL           *x  = cc->item.crl;
                 // CRYPTO_add(&x->references, 1, CRYPTO_LOCK_X509_CRL);
-                X509_STORE_add_crl(store, x);
+                X509_STORE_add_crl(store.get(), x);
             }
             // add these crls also
             crl_list = untrusted_crls;
@@ -1771,7 +1773,7 @@ public:
                 const MyCRLContext *cc = static_cast<const MyCRLContext *>(crl_list[n].context());
                 X509_CRL           *x  = cc->item.crl;
                 // CRYPTO_add(&x->references, 1, CRYPTO_LOCK_X509_CRL);
-                X509_STORE_add_crl(store, x);
+                X509_STORE_add_crl(store.get(), x);
             }
 
             int ret;
@@ -1779,17 +1781,15 @@ public:
                 // Detached signMode
                 bi = BIO_new(BIO_s_mem());
                 BIO_write(bi, in.data(), in.size());
-                ret = PKCS7_verify(p7, other_certs, store, bi, nullptr, 0);
+                ret = PKCS7_verify(p7.get(), other_certs.get(), store.get(), bi, nullptr, 0);
                 BIO_free(bi);
             } else {
-                ret = PKCS7_verify(p7, other_certs, store, nullptr, out, 0);
+                const std::unique_ptr<BIO, decltype(&BIO_free)> verified(BIO_new(BIO_s_mem()), BIO_free);
+                ret = PKCS7_verify(p7.get(), other_certs.get(), store.get(), nullptr, verified.get(), 0);
                 // qDebug() << "Verify: " << ret;
             }
             // if(!ret)
             //    ERR_print_errors_fp(stdout);
-            sk_X509_pop_free(other_certs, X509_free);
-            X509_STORE_free(store);
-            PKCS7_free(p7);
 
             ver_ret = ret;
             // TODO
@@ -1822,8 +1822,10 @@ public:
                 BIO *bo  = BIO_new(BIO_s_mem());
                 int  ret = PKCS7_decrypt(p7, kx, cx, bo, 0);
                 PKCS7_free(p7);
-                if (!ret)
+                if (!ret) {
+                    BIO_free(bo);
                     continue;
+                }
 
                 ok  = true;
                 out = bio2ba(bo);
@@ -2305,6 +2307,9 @@ class opensslProvider : public Provider
 {
 public:
     bool openssl_initted;
+#ifdef OPENSSL_VERSION_MAJOR
+    OSSL_PROVIDER *legacyProvider = nullptr;
+#endif
 
     opensslProvider()
     {
@@ -2312,9 +2317,8 @@ public:
 // OPENSSL_VERSION_MAJOR is only defined in openssl3
 #ifdef OPENSSL_VERSION_MAJOR
         /* Load the legacy providers into the default (NULL) library context */
-        if (OSSL_PROVIDER_try_load(nullptr, "legacy", 1)) {
-            s_legacyProviderAvailable = true;
-        }
+        legacyProvider = OSSL_PROVIDER_try_load(nullptr, "legacy", 1);
+        s_legacyProviderAvailable = legacyProvider != nullptr;
 #else
         s_legacyProviderAvailable = true;
 #endif
@@ -2336,16 +2340,12 @@ public:
 
     ~opensslProvider() override
     {
-        // FIXME: ?  for now we never deinit, in case other libs/code
-        //   are using openssl
-        /*if(!openssl_initted)
-            return;
-        // todo: any other shutdown?
-        EVP_cleanup();
-        //ENGINE_cleanup();
-        CRYPTO_cleanup_all_ex_data();
-        ERR_remove_state(0);
-        ERR_free_strings();*/
+#ifdef OPENSSL_VERSION_MAJOR
+        // Release only the reference acquired by this provider. Do not
+        // shut down the process-wide OpenSSL library.
+        if (legacyProvider)
+            OSSL_PROVIDER_unload(legacyProvider);
+#endif
     }
 
     int qcaVersion() const override

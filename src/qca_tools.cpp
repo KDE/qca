@@ -349,7 +349,8 @@ public:
     Private(const QByteArray &from, bool sec)
     {
         ai_new(&ai, from.size(), sec);
-        memcpy(ai.data, from.data(), ai.size);
+        if (ai.size > 0)
+            memcpy(ai.data, from.constData(), ai.size);
     }
 
     Private(const Private &from)
@@ -376,7 +377,8 @@ public:
 
         alloc_info other {};
         ai_new(&other, ai.size, sec);
-        memcpy(other.data, ai.data, ai.size);
+        if (ai.size > 0)
+            memcpy(other.data, ai.data, ai.size);
         ai_delete(&ai);
         ai = other;
     }
@@ -440,7 +442,8 @@ QByteArray MemoryRegion::toByteArray() const
 
     if (d->ai.sec) {
         QByteArray buf(d->ai.size, 0);
-        memcpy(buf.data(), d->ai.data, d->ai.size);
+        if (d->ai.size > 0)
+            memcpy(buf.data(), d->ai.data, d->ai.size);
         return buf;
     } else {
         if (d->ai.size > 0)
@@ -665,7 +668,8 @@ SecureArray &SecureArray::append(const SecureArray &a)
 {
     const int oldsize = size();
     resize(oldsize + a.size());
-    memcpy(data() + oldsize, a.data(), a.size());
+    if (!a.isEmpty())
+        memcpy(data() + oldsize, a.data(), a.size());
     return *this;
 }
 
@@ -673,7 +677,7 @@ bool SecureArray::operator==(const MemoryRegion &other) const
 {
     if (this == &other)
         return true;
-    if (size() == other.size() && memcmp(data(), other.data(), size()) == 0)
+    if (size() == other.size() && (size() == 0 || memcmp(data(), other.data(), size()) == 0))
         return true;
     return false;
 }

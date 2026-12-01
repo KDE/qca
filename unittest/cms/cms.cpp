@@ -136,6 +136,11 @@ void CMSut::xcrypt()
             cms2.setPrivateKeys(privKeyList);
 
             QCA::SecureMessage msg2(&cms2);
+            QVERIFY(msg2.smimeAttributesEnabled());
+            msg2.setSMIMEAttributesEnabled(false);
+            QVERIFY(!msg2.smimeAttributesEnabled());
+            msg2.reset();
+            QVERIFY(msg2.smimeAttributesEnabled());
 
             msg2.startDecrypt();
             msg2.update(encryptedResult1);
