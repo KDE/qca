@@ -1,5 +1,8 @@
 {
   "qt": {
     "version": "6.12.0"
+  },
+  "android_openssl": {
+    "commit": "b71f1470962019bd89534a2919f5925f93bc5779"
   }
 }

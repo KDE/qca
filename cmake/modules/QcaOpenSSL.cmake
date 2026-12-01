@@ -8,9 +8,17 @@ include(CMakeParseArguments)
 if(ANDROID)
   set(QCA_ANDROID_OPENSSL_ROOT "" CACHE PATH
       "Path to a KDAB android_openssl checkout")
-  set(QCA_ANDROID_OPENSSL_URL
-      "https://github.com/KDAB/android_openssl/archive/refs/heads/master.zip"
-      CACHE STRING "URL used to fetch android_openssl when no local checkout is found")
+  include(JsonGet)
+  json_get(_qca_openssl_commit "${CMAKE_CURRENT_LIST_DIR}/../../dependencies.lock.json"
+           android_openssl commit)
+  if(NOT _qca_openssl_commit)
+    message(FATAL_ERROR "Missing Android OpenSSL commit")
+  endif()
+  set(QCA_ANDROID_OPENSSL_URL "" CACHE STRING
+      "Override URL for android_openssl; empty uses dependencies.lock.json")
+  if(NOT QCA_ANDROID_OPENSSL_URL)
+    set(QCA_ANDROID_OPENSSL_URL "https://github.com/KDAB/android_openssl/archive/${_qca_openssl_commit}.zip")
+  endif()
   option(QCA_ANDROID_OPENSSL_FETCH
          "Fetch android_openssl when building for Android and no local checkout is found"
          ON)

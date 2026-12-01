@@ -67,6 +67,18 @@ runs:
         gh release download "${{ inputs.cyrus-tag }}" --repo '${{ github.repository }}' -p "$asset"
         tar -xzf "$asset" -C cyrus
 
+    - name: Read Android OpenSSL lock
+      id: openssl_lock
+      uses: ./.github/actions/load-dependency-lock
+
+    - name: Provision pinned Android OpenSSL
+      shell: bash
+      run: |
+        git clone --filter=blob:none --no-checkout https://github.com/KDAB/android_openssl.git android-openssl
+        git -C android-openssl checkout "${{ steps.openssl_lock.outputs.android_openssl_commit }}"
+        test -f "android-openssl/ssl_3/${{ inputs.abi }}/libcrypto_3.so"
+        test -f "android-openssl/ssl_3/${{ inputs.abi }}/libssl_3.so"
+
     - name: Configure and build QCA
       shell: bash
       env:
@@ -79,8 +91,23 @@ runs:
           -DCMAKE_BUILD_TYPE="${{ inputs.build-type }}" \
           -DCMAKE_INSTALL_PREFIX="${{ inputs.install-prefix }}" \
           -DANDROID_PLATFORM="android-${{ inputs.android-api }}" \
+          -DQCA_ANDROID_OPENSSL_ROOT="$PWD/android-openssl" \
+          -DQCA_ANDROID_OPENSSL_FETCH=OFF \
           -DUSE_RELATIVE_PATHS=ON \
           -DBUILD_WITH_QT6=ON -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF \
           -DBUILD_PLUGINS='ossl;cyrus-sasl' \
           -DSasl2_ROOT="$PWD/cyrus" -DSASL2_USE_STATIC_LIBS=ON
         cmake --build build
+    - name: Verify shared OpenSSL dependencies
+      shell: bash
+      env:
+        ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+      run: |
+        set -euo pipefail
+        readelf="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+        provider=$(find build -type f -name '*qca-ossl*.so' -print -quit)
+        test -n "$provider"
+        deps=$("$readelf" -d "$provider")
+        printf '%s\n' "$deps"
+        grep -F 'Shared library: [libcrypto_3.so]' <<< "$deps"
+        grep -F 'Shared library: [libssl_3.so]' <<< "$deps"
