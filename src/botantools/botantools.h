@@ -21,10 +21,7 @@
 #define BOTANTOOLS_H
 
 #include <QtGlobal>
-#include <botan/allocate.h>
 #include <botan/bigint.h>
-#include <botan/libstate.h>
-#include <botan/modules.h>
 #include <botan/secmem.h>
 
 #endif

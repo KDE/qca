@@ -46,7 +46,6 @@ namespace QCA { // WRAPNS_LINE
 namespace QCA { // WRAPNS_LINE
 #endif
 } // WRAPNS_LINE
-#include <botan/libstate.h>
 namespace QCA { // WRAPNS_LINE
 } // WRAPNS_LINE
 #include <cctype>

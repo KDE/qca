@@ -23,310 +23,114 @@
 
 #include "qdebug.h"
 
-#ifdef Q_OS_UNIX
-#include <cstdlib>
-#include <sys/mman.h>
-#endif
+#include "qca_securememory_p.h"
 #include "botantools/botantools.h"
 
-namespace QCA {
-
-static bool can_lock()
-{
-#ifdef Q_OS_UNIX
-    std::array<char, 256> data {};
-
-    if (::mlock(data.data(), data.size()) != 0)
-        return false;
-
-    ::munlock(data.data(), data.size());
-    return true;
-#else
-    return true;
-#endif
-}
-
-// Botan shouldn't throw any exceptions in our init/deinit.
-
-static Botan::Allocator *alloc = nullptr;
-
-void botan_throw_abort()
-{
-    fprintf(stderr, "QCA: Exception from internal Botan\n");
-    abort();
-}
-
-bool botan_init(int prealloc, bool mmap)
-{
-    // 64k minimum
-    if (prealloc < 64)
-        prealloc = 64;
-
-    bool secmem = false;
-
-    try {
-        Botan::Builtin_Modules modules;
-        Botan::Library_State  *libstate = new Botan::Library_State(modules.mutex_factory());
-        libstate->prealloc_size         = prealloc * 1024;
-        Botan::set_global_state(libstate);
-        Botan::global_state().load(modules);
-
-        if (can_lock()) {
-            Botan::global_state().set_default_allocator("locking");
-            secmem = true;
-        } else if (mmap) {
-            Botan::global_state().set_default_allocator("mmap");
-            secmem = true;
-        }
-        alloc = Botan::Allocator::get(true);
-    } catch (std::exception &) {
-        fprintf(stderr, "QCA: Error initializing internal Botan\n");
-        abort();
-    }
-
-    return secmem;
-}
-
-void botan_deinit()
-{
-    try {
-        alloc = nullptr;
-        Botan::set_global_state(nullptr);
-    } catch (std::exception &) {
-        botan_throw_abort();
-    }
-}
-
-void *botan_secure_alloc(int bytes)
-{
-    try {
-        return alloc->allocate((Botan::u32bit)bytes);
-    } catch (std::exception &) {
-        botan_throw_abort();
-    }
-    return nullptr; // never get here
-}
-
-void botan_secure_free(void *p, int bytes)
-{
-    try {
-        alloc->deallocate(p, (Botan::u32bit)bytes);
-    } catch (std::exception &) {
-        botan_throw_abort();
-    }
-}
-
-} // end namespace QCA
+#include <cstdlib>
+#include <cstring>
+#include <new>
 
 void *qca_secure_alloc(int bytes)
 {
-    // allocate enough room to store a size value in front, return a pointer after it
-    char *c                       = (char *)QCA::botan_secure_alloc(bytes + sizeof(int));
-    reinterpret_cast<int *>(c)[0] = bytes + sizeof(int);
-    return c + sizeof(int);
+    if (bytes < 0)
+        return nullptr;
+    try {
+        return QCA::secureAllocate(std::size_t(bytes));
+    } catch (const std::bad_alloc &) {
+        qFatal("QCA: secure memory allocation failed");
+    }
 }
 
 void qca_secure_free(void *p)
 {
-    // backtrack to read the size value
-    char *c = (char *)p;
-    c -= sizeof(int);
-    const int bytes = reinterpret_cast<int *>(c)[0];
-    QCA::botan_secure_free(c, bytes);
+    QCA::secureFree(p);
 }
 
 void *qca_secure_realloc(void *p, int bytes)
 {
-    // if null, do a plain alloc (just like how realloc() works)
-    if (!p)
-        return qca_secure_alloc(bytes);
-
-    // backtrack to read the size value
-    char *c = (char *)p;
-    c -= sizeof(int);
-    const int oldsize = reinterpret_cast<int *>(c)[0] - sizeof(int);
-
-    // alloc the new chunk
-    char *new_p = (char *)qca_secure_alloc(bytes);
-    if (!new_p)
+    if (bytes < 0)
         return nullptr;
-
-    // move over the memory from the original block
-    memmove(new_p, p, qMin(oldsize, bytes));
-
-    // free the original
-    qca_secure_free(p);
-
-    // done
-    return new_p;
+    try {
+        return QCA::secureReallocate(p, std::size_t(bytes));
+    } catch (const std::bad_alloc &) {
+        qFatal("QCA: secure memory allocation failed");
+    }
 }
 
 namespace QCA {
 
-// secure or non-secure buffer, with trailing 0-byte.
-// buffer size of 0 is okay (sbuf/qbuf will be 0).
+// Secure or non-secure buffer, with a trailing zero byte.
 struct alloc_info
 {
-    bool  sec;
+    bool sec;
     char *data;
-    int   size;
-
-    // internal
-    Botan::SecureVector<Botan::byte> *sbuf;
-    QByteArray                       *qbuf;
+    int size;
+    QByteArray *qbuf;
 };
 
-// note: these functions don't return error if memory allocation/resizing
-//   fails..  maybe fix this someday?
-
-// ai: uninitialized
-// size: >= 0
-// note: memory will be initially zero'd out
-static bool ai_new(alloc_info *ai, int size, bool sec);
-
-// ai: uninitialized
-// from: initialized
-static bool ai_copy(alloc_info *ai, const alloc_info *from);
-
-// ai: initialized
-// new_size: >= 0
-static bool ai_resize(alloc_info *ai, int new_size);
-
-// ai: initialized
-static void ai_delete(alloc_info *ai);
-
-bool ai_new(alloc_info *ai, int size, bool sec)
+static bool ai_new(alloc_info *ai, int size, bool sec)
 {
     if (size < 0)
         return false;
-
-    ai->size = size;
-    ai->sec  = sec;
-
-    if (size == 0) {
-        ai->sbuf = nullptr;
-        ai->qbuf = nullptr;
-        ai->data = nullptr;
-        return true;
-    }
-
-    if (sec) {
-        try {
-            ai->sbuf = new Botan::SecureVector<Botan::byte>((Botan::u32bit)size + 1);
-        } catch (std::exception &) {
-            botan_throw_abort();
-            return false; // never get here
+    alloc_info next {};
+    next.size = size;
+    next.sec = sec;
+    if (size != 0) {
+        if (sec)
+            next.data = static_cast<char *>(secureAllocate(std::size_t(size) + 1));
+        else {
+            next.qbuf = new QByteArray(size, 0);
+            next.data = next.qbuf->data();
         }
-
-        (*(ai->sbuf))[size] = 0;
-        ai->qbuf            = nullptr;
-        Botan::byte *bp     = (Botan::byte *)(*(ai->sbuf));
-        ai->data            = (char *)bp;
-    } else {
-        ai->sbuf = nullptr;
-        ai->qbuf = new QByteArray(size, 0);
-        ai->data = ai->qbuf->data();
     }
-
+    *ai = next;
     return true;
 }
 
-bool ai_copy(alloc_info *ai, const alloc_info *from)
+static bool ai_copy(alloc_info *ai, const alloc_info *from)
 {
-    ai->size = from->size;
-    ai->sec  = from->sec;
-
-    if (ai->size == 0) {
-        ai->sbuf = nullptr;
-        ai->qbuf = nullptr;
-        ai->data = nullptr;
-        return true;
-    }
-
-    if (ai->sec) {
-        try {
-            ai->sbuf = new Botan::SecureVector<Botan::byte>(*(from->sbuf));
-        } catch (std::exception &) {
-            botan_throw_abort();
-            return false; // never get here
-        }
-
-        ai->qbuf        = nullptr;
-        Botan::byte *bp = (Botan::byte *)(*(ai->sbuf));
-        ai->data        = (char *)bp;
-    } else {
-        ai->sbuf = nullptr;
-        ai->qbuf = new QByteArray(*(from->qbuf));
-        ai->data = ai->qbuf->data();
-    }
-
+    if (!ai_new(ai, from->size, from->sec))
+        return false;
+    if (from->size != 0)
+        std::memcpy(ai->data, from->data, from->size);
     return true;
 }
 
-bool ai_resize(alloc_info *ai, int new_size)
+static void ai_delete(alloc_info *ai)
+{
+    if (ai->sec)
+        secureFree(ai->data);
+    else
+        delete ai->qbuf;
+}
+
+static bool ai_resize(alloc_info *ai, int new_size)
 {
     if (new_size < 0)
         return false;
-
-    // new size is empty
-    if (new_size == 0) {
-        // we currently aren't empty
-        if (ai->size > 0) {
-            if (ai->sec) {
-                delete ai->sbuf;
-                ai->sbuf = nullptr;
-            } else {
-                delete ai->qbuf;
-                ai->qbuf = nullptr;
-            }
-
-            ai->size = 0;
-            ai->data = nullptr;
-        }
-
+    if (new_size == ai->size)
+        return true;
+    if (ai->sec && new_size > 0) {
+        ai->data           = static_cast<char *>(secureReallocate(ai->data, std::size_t(new_size) + 1));
+        ai->size = new_size;
+        ai->data[new_size] = '\0';
+        return true;
+    }
+    if (!ai->sec && new_size > 0 && ai->qbuf) {
+        ai->qbuf->resize(new_size);
+        ai->data = ai->qbuf->data();
+        ai->size = new_size;
         return true;
     }
 
-    if (ai->sec) {
-        Botan::SecureVector<Botan::byte> *new_buf;
-        try {
-            new_buf = new Botan::SecureVector<Botan::byte>((Botan::u32bit)new_size + 1);
-        } catch (std::exception &) {
-            botan_throw_abort();
-            return false; // never get here
-        }
-
-        Botan::byte *new_p = (Botan::byte *)(*new_buf);
-        if (ai->size > 0) {
-            const Botan::byte *old_p = (const Botan::byte *)(*(ai->sbuf));
-            memcpy(new_p, old_p, qMin(new_size, ai->size));
-            delete ai->sbuf;
-        }
-        ai->sbuf                = new_buf;
-        ai->size                = new_size;
-        (*(ai->sbuf))[new_size] = 0;
-        ai->data                = (char *)new_p;
-    } else {
-        if (ai->size > 0)
-            ai->qbuf->resize(new_size);
-        else
-            ai->qbuf = new QByteArray(new_size, 0);
-
-        ai->size = new_size;
-        ai->data = ai->qbuf->data();
-    }
-
+    alloc_info next {};
+    if (!ai_new(&next, new_size, ai->sec))
+        return false;
+    if (new_size > 0 && ai->size > 0)
+        std::memcpy(next.data, ai->data, qMin(new_size, ai->size));
+    ai_delete(ai);
+    *ai = next;
     return true;
-}
-
-void ai_delete(alloc_info *ai)
-{
-    if (ai->size > 0) {
-        if (ai->sec)
-            delete ai->sbuf;
-        else
-            delete ai->qbuf;
-    }
 }
 
 //----------------------------------------------------------------------------

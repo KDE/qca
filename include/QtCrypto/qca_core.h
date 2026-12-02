@@ -117,16 +117,23 @@ typedef QList<Provider *> ProviderList;
    restrict the amount of memory that can be pinned by user
    applications, to prevent a denial-of-service attack.
 
-   QCA supports two approaches to getting memory - the mlock
-   method, which generally requires root (administrator) level
-   privileges, and the mmap method which is not as secure, but
-   which should be able to be used by any process.
+   QCA allocates anonymous memory and attempts to lock its pages in RAM.
+   If locking fails, the memory is still wiped on release, but it may be
+   paged out. If the requested reserve cannot be locked, QCA attempts to
+   reserve a smaller locked pool. The modes control whether to drop elevated privileges after
+   reserving memory; none guarantees that all future allocations are locked.
+   See haveSecureMemory() for the current state of the pool.
+
+   A POSIX child can inherit the contents of secure mappings without their
+   page locks. Call QCA in the child only after exec().
+   Core dump exclusion depends on platform support and is best effort.
+   Windows process dumps can contain locked pages.
 
    \sa Initializer
 */
 enum MemoryMode
 {
-    Practical,            ///< mlock and drop root if available, else mmap
+    Practical,            ///< Lock anonymous memory if available, and drop root
     Locking,              ///< mlock and drop root
     LockingKeepPrivileges ///< mlock, retaining root privileges
 };
@@ -169,9 +176,14 @@ QCA_EXPORT void init(MemoryMode m, int prealloc);
 QCA_EXPORT void deinit();
 
 /**
-   Test if secure storage memory is available
+   Test if the preallocated secure memory is locked and no live secure
+   allocations use unlocked memory. This is a snapshot of the current pool,
+   not a guarantee about previous or future allocations.
 
-  \return true if secure storage memory is available
+   Secure allocations are always wiped on release, but may be pageable
+   if the operating system refuses to lock additional memory.
+
+  \return true if locked secure storage is available
 */
 QCA_EXPORT bool haveSecureMemory();
 

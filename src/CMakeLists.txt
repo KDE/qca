@@ -4,17 +4,6 @@ IF(HAVE_SYS_FILIO_H)
   ADD_DEFINITIONS(-DHAVE_SYS_FILIO_H)
 ENDIF(HAVE_SYS_FILIO_H)
 
-INCLUDE(CheckCXXSourceCompiles)
-CHECK_CXX_SOURCE_COMPILES("
-# include <stdlib.h>
-# include <sys/mman.h>
-int main() { void *f = 0; return mlock(f,8); }
-" MLOCK_TAKES_VOID)
-if(NOT MLOCK_TAKES_VOID)
-  MESSAGE(STATUS "mlock(2) does not take a void *")
-  ADD_DEFINITIONS(-DMLOCK_NOT_VOID_PTR)
-endif()
-
 if(DEVELOPER_MODE)
   add_definitions(-DQCA_PLUGIN_PATH="${CMAKE_BINARY_DIR}/lib/${QCA_LIB_NAME}")
 else()
@@ -30,6 +19,7 @@ endif()
 
 SET( SOURCES
     qca_tools.cpp
+    qca_securememory.cpp
     qca_bigint.cpp
     qca_plugin.cpp
     qca_textfilter.cpp
@@ -74,7 +64,7 @@ endif()
 SET( botan_BASE botantools/botan )
 
 
-INCLUDE_DIRECTORIES(support ${botan_BASE} )
+INCLUDE_DIRECTORIES(support ${botan_BASE} ${CMAKE_CURRENT_SOURCE_DIR})
 
 ADD_DEFINITIONS(
     -DBOTAN_TYPES_QT
@@ -88,20 +78,12 @@ ADD_DEFINITIONS(
   -DBOTAN_MP_WORD_BITS=32
   -DBOTAN_KARAT_MUL_THRESHOLD=12
   -DBOTAN_KARAT_SQR_THRESHOLD=12
-  -DBOTAN_EXT_MUTEX_QT
 )
-
-if(UNIX)
-   ADD_DEFINITIONS( -DBOTAN_EXT_ALLOC_MMAP)
-endif()
 
 SET( botan_SOURCES
     ${botan_BASE}/util.cpp
     ${botan_BASE}/exceptn.cpp
-    ${botan_BASE}/mutex.cpp
-    ${botan_BASE}/mux_qt/mux_qt.cpp
     ${botan_BASE}/charset.cpp
-    ${botan_BASE}/defalloc.cpp
     ${botan_BASE}/mp_comba.cpp
     ${botan_BASE}/mp_mul.cpp
     ${botan_BASE}/mp_shift.cpp
@@ -113,22 +95,10 @@ SET( botan_SOURCES
     ${botan_BASE}/big_ops2.cpp
     ${botan_BASE}/big_ops3.cpp
     ${botan_BASE}/bit_ops.cpp
-    ${botan_BASE}/libstate.cpp
-    ${botan_BASE}/mem_pool.cpp
-    ${botan_BASE}/modules.cpp
     ${botan_BASE}/mp_asm.cpp
     ${botan_BASE}/mp_mulop.cpp
     ${botan_BASE}/parsing.cpp
 )
-
-IF (UNIX)
-  SET( botan_SOURCES ${botan_SOURCES} ${botan_BASE}/ml_unix/mlock.cpp)
-  SET( botan_SOURCES ${botan_SOURCES} ${botan_BASE}/alloc_mmap/mmap_mem.cpp)
-ENDIF (UNIX)
-
-IF(WIN32)
-  SET( botan_SOURCES ${botan_SOURCES} ${botan_BASE}/ml_win32/mlock.cpp)
-ENDIF(WIN32)
 
 SET( SOURCES ${SOURCES} ${botan_SOURCES})
 
@@ -137,6 +107,14 @@ if(NOT TARGET Qca${QCA_LIB_MAJOR_VERSION}::Qca)
   add_library(Qca${QCA_LIB_MAJOR_VERSION}::Qca ALIAS ${QCA_LIB_NAME})
 endif()
 target_link_libraries(${QCA_LIB_NAME} PUBLIC Qt${QT_MAJOR_VERSION}::Core)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  include(CheckCXXSymbolExists)
+  check_cxx_symbol_exists(explicit_bzero "string.h" QCA_HAVE_EXPLICIT_BZERO)
+  if(QCA_HAVE_EXPLICIT_BZERO)
+    target_compile_definitions(${QCA_LIB_NAME} PRIVATE QCA_HAVE_EXPLICIT_BZERO)
+  endif()
+endif()
 
 if(ANDROID AND NOT BUILD_WITH_QT6)
   target_link_libraries(${QCA_LIB_NAME} PRIVATE Qt5::AndroidExtras)

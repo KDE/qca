@@ -34,7 +34,9 @@ namespace QCA { // WRAPNS_LINE
 #define BOTAN_SECURE_MEMORY_BUFFERS_H__
 
 } // WRAPNS_LINE
-#include <botan/allocate.h>
+#include "qca_securememory_p.h"
+#include <limits>
+#include <new>
 namespace QCA { // WRAPNS_LINE
 } // WRAPNS_LINE
 #include <botan/mem_ops.h>
@@ -141,7 +143,7 @@ public:
 
     void clear()
     {
-        clear_mem(buf, allocated);
+        QCA::secureWipe(buf, std::size_t(allocated) * sizeof(T));
     }
     void destroy()
     {
@@ -161,37 +163,37 @@ protected:
     MemoryRegion()
     {
         buf   = nullptr;
-        alloc = nullptr;
         used = allocated = 0;
     }
     MemoryRegion(const MemoryRegion<T> &copy)
     {
         buf  = nullptr;
         used = allocated = 0;
-        alloc            = copy.alloc;
         set(copy.buf, copy.used);
     }
 
-    void init(bool locking, u32bit size = 0)
+    void init(bool /*locking*/, u32bit size = 0)
     {
-        alloc = Allocator::get(locking);
         create(size);
     }
 
 private:
     T *allocate(u32bit n) const
     {
-        return (T *)alloc->allocate(sizeof(T) * n);
+        if (n == 0)
+            return nullptr;
+        if (n > std::numeric_limits<std::size_t>::max() / sizeof(T))
+            throw std::bad_alloc();
+        return static_cast<T *>(QCA::secureAllocate(std::size_t(n) * sizeof(T)));
     }
-    void deallocate(T *p, u32bit n) const
+    void deallocate(T *p, u32bit) const
     {
-        alloc->deallocate(p, sizeof(T) * n);
+        QCA::secureFree(p);
     }
 
     mutable T         *buf;
     mutable u32bit     used;
     mutable u32bit     allocated;
-    mutable Allocator *alloc;
 };
 
 /*************************************************
@@ -204,8 +206,9 @@ template<typename T> void MemoryRegion<T>::create(u32bit n)
         used = n;
         return;
     }
+    T *new_buf = allocate(n);
     deallocate(buf, allocated);
-    buf       = allocate(n);
+    buf       = new_buf;
     allocated = used = n;
 }
 
@@ -255,7 +258,6 @@ template<typename T> void MemoryRegion<T>::swap(MemoryRegion<T> &x)
     std::swap(buf, x.buf);
     std::swap(used, x.used);
     std::swap(allocated, x.allocated);
-    std::swap(alloc, x.alloc);
 }
 
 /*************************************************
