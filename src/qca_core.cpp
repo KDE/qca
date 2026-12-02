@@ -458,9 +458,12 @@ QStringList pluginPaths()
     }
     paths += QCoreApplication::libraryPaths();
 #endif
-    // In developer mode load plugins only from buildtree.
-    // In regular mode QCA_PLUGIN_PATH is path where plugins was installed
+    // Developer builds use the build tree; fixed-prefix installations keep
+    // their configured fallback. Relocatable packages must never search the
+    // original installation prefix: use the application's Qt paths instead.
+#ifdef QCA_PLUGIN_PATH
     paths << QDir(QStringLiteral(QCA_PLUGIN_PATH)).canonicalPath();
+#endif
 #ifndef DEVELOPER_MODE
     paths.removeDuplicates();
 #endif

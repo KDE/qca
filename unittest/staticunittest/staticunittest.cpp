@@ -24,6 +24,9 @@
  */
 
 #include <QTest>
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
 #include <QtCrypto>
 
 #ifdef QT_STATICPLUGIN
@@ -40,6 +43,7 @@ private Q_SLOTS:
     void hexConversions();
     void capabilities();
     void secureMemory();
+    void relocatablePluginPaths();
 
 private:
     QCA::Initializer *m_init;
@@ -109,6 +113,33 @@ void StaticUnitTest::secureMemory()
 {
     // this should be reliably true
     QCOMPARE(QCA::haveSecureMemory(), true);
+}
+
+void StaticUnitTest::relocatablePluginPaths()
+{
+#ifndef QCA_TEST_RELOCATABLE_PATHS
+    QSKIP("Only relocatable installed builds omit the compiled plugin path");
+#else
+    QTemporaryDir explicitPath;
+    QTemporaryDir qtPath;
+    QVERIFY(explicitPath.isValid());
+    QVERIFY(qtPath.isValid());
+    const auto originalQtPaths = QCoreApplication::libraryPaths();
+    const auto originalEnv = qgetenv("QCA_PLUGIN_PATH");
+    const bool hadEnv = qEnvironmentVariableIsSet("QCA_PLUGIN_PATH");
+    QCoreApplication::setLibraryPaths({ qtPath.path() });
+    qputenv("QCA_PLUGIN_PATH", QFile::encodeName(explicitPath.path()));
+    const auto actual = QCA::pluginPaths();
+    const auto configuredQtPaths = QCoreApplication::libraryPaths();
+    QCoreApplication::setLibraryPaths(originalQtPaths);
+    if (hadEnv)
+        qputenv("QCA_PLUGIN_PATH", originalEnv);
+    else
+        qunsetenv("QCA_PLUGIN_PATH");
+    QStringList expected { QDir(explicitPath.path()).canonicalPath() };
+    expected += configuredQtPaths;
+    QCOMPARE(actual, expected);
+#endif
 }
 
 QTEST_MAIN(StaticUnitTest)

@@ -6,12 +6,8 @@ ENDIF(HAVE_SYS_FILIO_H)
 
 if(DEVELOPER_MODE)
   add_definitions(-DQCA_PLUGIN_PATH="${CMAKE_BINARY_DIR}/lib/${QCA_LIB_NAME}")
-else()
-  if(USE_RELATIVE_PATHS)
-    add_definitions(-DQCA_PLUGIN_PATH="${QCA_PREFIX_INSTALL_DIR}/${QCA_PLUGINS_INSTALL_DIR}")
-  else()
-    add_definitions(-DQCA_PLUGIN_PATH="${QCA_PLUGINS_INSTALL_DIR}")
-  endif()
+elseif(NOT USE_RELATIVE_PATHS)
+  add_definitions(-DQCA_PLUGIN_PATH="${QCA_PLUGINS_INSTALL_DIR}")
 endif()
 
 # base source files

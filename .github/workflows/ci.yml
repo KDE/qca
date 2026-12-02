@@ -391,6 +391,9 @@ jobs:
           # OutputDebugString instead of stdout.
           export QT_FORCE_STDERR_LOGGING=1
           cmake --build build --parallel 2
+          # A stale install directory must exist when testing the path list;
+          # otherwise canonicalPath() would hide the old compiled-in fallback.
+          mkdir -p sdk/lib/qca3-qt5/crypto
           ctest --test-dir build --output-on-failure
           # The tests run every algorithm on every loaded provider, where
           # qca-ossl covers everything. Run them again with qca-wincrypto
