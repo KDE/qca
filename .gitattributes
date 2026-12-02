@@ -1,1 +1,3 @@
 /.archive-version export-subst
+
+/src/botan3/upstream/** text eol=lf

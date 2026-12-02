@@ -25,6 +25,7 @@
 
 #include <QTest>
 #include <QtCrypto>
+#include <limits>
 
 #ifdef QT_STATICPLUGIN
 #include "import_plugins.h"
@@ -38,6 +39,10 @@ private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
     void allTests();
+    void serialization();
+    void aliasedArithmetic();
+    void benchmarkArithmetic_data();
+    void benchmarkArithmetic();
 
 private:
     QCA::Initializer *m_init;
@@ -1138,6 +1143,214 @@ void BigIntUnitTest::allTests()
     QCOMPARE(result,
              QCA::BigInteger(QStringLiteral("16999114412395875425380131317366297733785087027335837895164052160107715299"
                                             "4474340806917796870911557233689087731465724")));
+}
+
+void BigIntUnitTest::serialization()
+{
+    using QCA::BigInteger;
+    using QCA::SecureArray;
+    struct Row {
+        const char *value;
+        const char *wire;
+    };
+    // Preserve QCA's historical extra sign byte, including -128 and -32768.
+    const Row rows[] = {
+        {"0", "00"}, {"127", "7f"}, {"128", "0080"}, {"255", "00ff"},
+        {"256", "0100"}, {"-1", "ff"}, {"-127", "81"}, {"-128", "ff80"},
+        {"-129", "ff7f"}, {"-255", "ff01"}, {"-256", "ff00"},
+        {"32768", "008000"}, {"-32768", "ff8000"},
+        {"18446744073709551615", "00ffffffffffffffff"},
+        {"-18446744073709551615", "ff0000000000000001"},
+    };
+    for (const auto &row : rows) {
+        const BigInteger n(row.value);
+        const auto wire = QByteArray::fromHex(row.wire);
+        QCOMPARE(n.toArray().toByteArray(), wire);
+        QCOMPARE(BigInteger(SecureArray(wire)), n);
+    }
+    QCOMPARE(BigInteger(SecureArray(QByteArray::fromHex("80"))), BigInteger(-128));
+    QCOMPARE(BigInteger(std::numeric_limits<int>::min()).toString(),
+             QString::number(std::numeric_limits<int>::min()));
+    BigInteger n(23);
+    QVERIFY(!n.fromString(QStringLiteral("123z")));
+    QCOMPARE(n, BigInteger(23));
+    QVERIFY(n.fromString(QStringLiteral("-0X0100")));
+    QCOMPARE(n, BigInteger(-256));
+}
+
+void BigIntUnitTest::aliasedArithmetic()
+{
+    using QCA::BigInteger;
+    const BigInteger original("0xfedcba98765432100123456789abcdef0123456789abcdef0123456789abcdef");
+    BigInteger expected = original;
+    expected *= original;
+    BigInteger n = original;
+    n *= n;
+    QCOMPARE(n, expected);
+    QCOMPARE(original, BigInteger("0xfedcba98765432100123456789abcdef0123456789abcdef0123456789abcdef"));
+    n /= n;
+    QCOMPARE(n, BigInteger(1));
+    n += n;
+    QCOMPARE(n, BigInteger(2));
+    n -= n;
+    QCOMPARE(n, BigInteger(0));
+}
+
+
+void BigIntUnitTest::benchmarkArithmetic_data()
+{
+    QTest::addColumn<QByteArray>("operation");
+    QTest::addColumn<QString>("lhs");
+    QTest::addColumn<QString>("rhs");
+    for (const char *op : {"add", "subtract", "multiply", "divide", "remainder", "copy", "compare",
+                           "encode", "decode", "decimal", "parseHex", "parseDecimal"}) {
+        const QByteArray tag = QByteArray(op) + "-" + QByteArray::number(160);
+        QTest::newRow(tag.constData()) << QByteArray(op)
+            << QString::fromLatin1("0xe734bb29ac5d9c13e734bb29ac5d9c13e734bb29")
+            << QString::fromLatin1("0x97586d20a3f1cde597586d20a3f1cde597586d20");
+    }
+    for (const char *op : {"add", "subtract", "multiply", "divide", "remainder", "copy", "compare",
+                           "encode", "decode", "decimal", "parseHex", "parseDecimal"}) {
+        const QByteArray tag = QByteArray(op) + "-" + QByteArray::number(256);
+        QTest::newRow(tag.constData()) << QByteArray(op)
+            << QString::fromLatin1("0xe734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13")
+            << QString::fromLatin1("0x97586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde5");
+    }
+    for (const char *op : {"add", "subtract", "multiply", "divide", "remainder", "copy", "compare",
+                           "encode", "decode", "decimal", "parseHex", "parseDecimal"}) {
+        const QByteArray tag = QByteArray(op) + "-" + QByteArray::number(1024);
+        QTest::newRow(tag.constData()) << QByteArray(op)
+            << QString::fromLatin1("0xe734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13")
+            << QString::fromLatin1("0x97586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde5");
+    }
+    for (const char *op : {"add", "subtract", "multiply", "divide", "remainder", "copy", "compare",
+                           "encode", "decode", "decimal", "parseHex", "parseDecimal"}) {
+        const QByteArray tag = QByteArray(op) + "-" + QByteArray::number(1536);
+        QTest::newRow(tag.constData()) << QByteArray(op)
+            << QString::fromLatin1("0xe734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13")
+            << QString::fromLatin1("0x97586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e5");
+    }
+    for (const char *op : {"add", "subtract", "multiply", "divide", "remainder", "copy", "compare",
+                           "encode", "decode", "decimal", "parseHex", "parseDecimal"}) {
+        const QByteArray tag = QByteArray(op) + "-" + QByteArray::number(2048);
+        QTest::newRow(tag.constData()) << QByteArray(op)
+            << QString::fromLatin1("0xe734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13")
+            << QString::fromLatin1("0x97586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde5");
+    }
+    for (const char *op : {"add", "subtract", "multiply", "divide", "remainder", "copy", "compare",
+                           "encode", "decode", "decimal", "parseHex", "parseDecimal"}) {
+        const QByteArray tag = QByteArray(op) + "-" + QByteArray::number(4096);
+        QTest::newRow(tag.constData()) << QByteArray(op)
+            << QString::fromLatin1("0xe734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c"
+        "13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13e734bb29ac5d9c13")
+            << QString::fromLatin1("0x97586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cd"
+        "e597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde597586d20a3f1cde5");
+    }
+}
+
+void BigIntUnitTest::benchmarkArithmetic()
+{
+    if (!qEnvironmentVariableIsSet("QCA_BIGINT_BENCHMARK"))
+        QSKIP("Opt-in comparative benchmark");
+    QFETCH(QByteArray, operation);
+    QFETCH(QString, lhs);
+    QFETCH(QString, rhs);
+    using QCA::BigInteger;
+    const BigInteger a(lhs), b(rhs), one(1);
+    BigInteger result;
+    if (operation == "add") {
+        QBENCHMARK { result = a; result += b; }
+        result -= b;
+        QCOMPARE(result, a);
+    } else if (operation == "subtract") {
+        QBENCHMARK { result = a; result -= b; }
+        result += b;
+        QCOMPARE(result, a);
+    } else if (operation == "multiply") {
+        QBENCHMARK { result = a; result *= b; }
+        result /= b;
+        QCOMPARE(result, a);
+    } else if (operation == "divide" || operation == "remainder") {
+        // A double-width dividend avoids measuring only the trivial quotient 1.
+        BigInteger dividend = a;
+        dividend *= b;
+        dividend += one;
+        if (operation == "divide") {
+            QBENCHMARK { result = dividend; result /= b; }
+            QCOMPARE(result, a);
+        } else {
+            QBENCHMARK { result = dividend; result %= b; }
+            QCOMPARE(result, one);
+        }
+    } else if (operation == "copy") {
+        QBENCHMARK { result = BigInteger(a); }
+        QCOMPARE(result, a);
+    } else if (operation == "compare") {
+        int comparison = 0;
+        QBENCHMARK { comparison = a.compare(b); }
+        QVERIFY(comparison > 0);
+    } else if (operation == "encode") {
+        QCA::SecureArray encoded;
+        QBENCHMARK { encoded = a.toArray(); }
+        QCOMPARE(BigInteger(encoded), a);
+    } else if (operation == "decode") {
+        const auto encoded = a.toArray();
+        QBENCHMARK { result = BigInteger(encoded); }
+        QCOMPARE(result, a);
+    } else if (operation == "decimal") {
+        QString decimal;
+        QBENCHMARK { decimal = a.toString(); }
+        QCOMPARE(BigInteger(decimal), a);
+    } else if (operation == "parseHex") {
+        QBENCHMARK { result = BigInteger(lhs); }
+        QCOMPARE(result, a);
+    } else if (operation == "parseDecimal") {
+        const auto decimal = a.toString();
+        QBENCHMARK { result = BigInteger(decimal); }
+        QCOMPARE(result, a);
+    } else {
+        QFAIL("Unknown benchmark operation");
+    }
 }
 
 QTEST_MAIN(BigIntUnitTest)

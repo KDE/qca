@@ -831,6 +831,7 @@ result = b.compare( c );        // return negative, -400 < 200
     }
 
 private:
+    friend struct BigIntegerBackendAccess;
     class Private;
     QSharedDataPointer<Private> d;
 };

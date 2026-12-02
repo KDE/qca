@@ -26,6 +26,13 @@ SecureArray hex(const char *value)
 bool run()
 {
     Initializer init;
+    BigInteger inverse;
+    if (!check(BigIntegerMath::modPow(BigInteger(4), BigInteger(13), BigInteger(497)) == BigInteger(445),
+               "BigInteger modular exponentiation")
+        || !check(BigIntegerMath::modInverse(BigInteger(-3), BigInteger(11), &inverse)
+                      && inverse == BigInteger(7), "BigInteger modular inverse")
+        || !check(BigInteger(BigInteger(-128).toArray()) == BigInteger(-128), "signed BigInteger serialization"))
+        return false;
     if (!check(isSupported("random,sha256,sha512,hmac(sha256),hmac(sha512),aes128-gcm,aes256-gcm", provider),
                "required native features")
         || !check(!findProvider(QStringLiteral("qca-ossl")), "no OpenSSL provider"))

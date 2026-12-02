@@ -92,6 +92,7 @@ private Q_SLOTS:
     void invalidPointer();
     void sanitizerBounds();
     void concurrentAllocation();
+    void concurrentSharedBigInteger();
     void concurrentPoolLifecycle();
     void initializerLifetime();
     void lockFailure();
@@ -378,6 +379,44 @@ void SecureArrayUnitTest::concurrentPoolLifecycle()
         m_init = new QCA::Initializer;
     }
     worker.join();
+    QVERIFY(ok.load());
+}
+
+void SecureArrayUnitTest::concurrentSharedBigInteger()
+{
+    using QCA::BigInteger;
+    using namespace QCA::BigIntegerMath;
+    const BigInteger shared("1234567890123456789012345678901234567890");
+    const BigInteger factor(17);
+    const BigInteger modulus("9876543210987654321098765432109876543211");
+    const QString expected = QStringLiteral("1234567890123456789012345678901234567890");
+    const BigInteger product("20987654132098765413209876541320987654130");
+    std::atomic<bool> ok { true };
+    std::atomic<bool> start { false };
+    std::vector<std::thread> workers;
+    for (int worker = 0; worker < 4; ++worker) {
+        workers.emplace_back([&] {
+            // Distinct public objects share the same backing data.
+            BigInteger copy = shared;
+            while (!start.load(std::memory_order_acquire))
+                std::this_thread::yield();
+            for (int round = 0; round < 50; ++round) {
+                if (copy.toString() != expected || BigInteger(copy.toArray()) != shared
+                    || copy.compare(shared) != 0)
+                    ok = false;
+                BigInteger n = copy;
+                n *= factor;
+                if (n != product)
+                    ok = false;
+                n /= factor;
+                if (n != copy || modPow(copy, BigInteger(1), modulus) != shared)
+                    ok = false;
+            }
+        });
+    }
+    start.store(true, std::memory_order_release);
+    for (auto &worker : workers)
+        worker.join();
     QVERIFY(ok.load());
 }
 

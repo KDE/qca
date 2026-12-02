@@ -20,7 +20,6 @@ endif()
 SET( SOURCES
     qca_tools.cpp
     qca_securememory.cpp
-    qca_bigint.cpp
     qca_plugin.cpp
     qca_textfilter.cpp
     qca_basic.cpp
@@ -60,7 +59,12 @@ endif()
 # Support files
 #SET( qca_HEADERS ${qca_HEADERS} support/dirwatch/dirwatch_p.h )
 
-# Botan tools
+INCLUDE_DIRECTORIES(support ${CMAKE_CURRENT_SOURCE_DIR})
+
+if(QCA_EXPERIMENTAL_BOTAN3)
+  list(APPEND SOURCES qca_bigint_botan3.cpp)
+else()
+# Legacy Botan tools
 SET( botan_BASE botantools/botan )
 
 
@@ -100,9 +104,14 @@ SET( botan_SOURCES
     ${botan_BASE}/parsing.cpp
 )
 
-SET( SOURCES ${SOURCES} ${botan_SOURCES})
+SET( SOURCES ${SOURCES} ${botan_SOURCES} qca_bigint.cpp)
+endif()
 
 add_library(${QCA_LIB_NAME} ${SOURCES}  ${public_HEADERS})
+if(QCA_EXPERIMENTAL_BOTAN3)
+  include(botan3/ConfigureBotan3.cmake)
+  qca_configure_botan3(${QCA_LIB_NAME})
+endif()
 if(NOT TARGET Qca${QCA_LIB_MAJOR_VERSION}::Qca)
   add_library(Qca${QCA_LIB_MAJOR_VERSION}::Qca ALIAS ${QCA_LIB_NAME})
 endif()
@@ -165,4 +174,8 @@ if(NOT DEVELOPER_MODE)
           PUBLIC_HEADER DESTINATION "${QCA_FULL_INCLUDE_INSTALL_DIR}" INCLUDES DESTINATION "${QCA_FULL_INCLUDE_INSTALL_DIR}"
   )
   install_pdb(${QCA_LIB_NAME} ${QCA_BINARY_INSTALL_DIR})
+  if(QCA_EXPERIMENTAL_BOTAN3)
+    install(FILES botan3/upstream/LICENSE
+            DESTINATION "${QCA_DATA_INSTALL_DIR}/licenses/botan3")
+  endif()
 endif()

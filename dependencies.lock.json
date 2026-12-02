@@ -4,5 +4,9 @@
   },
   "android_openssl": {
     "commit": "b71f1470962019bd89534a2919f5925f93bc5779"
+  },
+  "botan_arithmetic": {
+    "version": "3.14.1",
+    "commit": "01af88c039fcfaedc418b1af4d6d3a139674e591"
   }
 }

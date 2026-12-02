@@ -24,7 +24,9 @@
 #include "qdebug.h"
 
 #include "qca_securememory_p.h"
+#ifndef QCA_EXPERIMENTAL_BOTAN3
 #include "botantools/botantools.h"
+#endif
 
 #include <cstdlib>
 #include <cstring>
@@ -517,6 +519,7 @@ const SecureArray operator+(const SecureArray &a, const SecureArray &b)
 //----------------------------------------------------------------------------
 // BigInteger
 //----------------------------------------------------------------------------
+#ifndef QCA_EXPERIMENTAL_BOTAN3
 static void negate_binary(char *a, int size)
 {
     // negate = two's compliment + 1
@@ -548,7 +551,7 @@ BigInteger::BigInteger(int i)
 {
     d = new Private;
     if (i < 0) {
-        d->n = Botan::BigInt(i * (-1));
+        d->n = Botan::BigInt(static_cast<quint32>(-static_cast<qint64>(i)));
         d->n.set_sign(Botan::BigInt::Negative);
     } else {
         d->n = Botan::BigInt(i);
@@ -603,7 +606,9 @@ BigInteger &BigInteger::operator-=(const BigInteger &i)
 
 BigInteger &BigInteger::operator*=(const BigInteger &i)
 {
-    d->n *= i.d->n;
+    // Legacy Botan does not support all self-aliasing multiplications.
+    const BigInteger rhs(i);
+    d->n *= rhs.d->n;
     return *this;
 }
 
@@ -760,5 +765,7 @@ bool BigInteger::fromString(const QString &s)
         d->n.set_sign(Botan::BigInt::Positive);
     return true;
 }
+
+#endif // QCA_EXPERIMENTAL_BOTAN3
 
 }
