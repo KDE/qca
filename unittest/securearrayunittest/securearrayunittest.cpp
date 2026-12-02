@@ -388,6 +388,8 @@ void SecureArrayUnitTest::concurrentSharedBigInteger()
     using namespace QCA::BigIntegerMath;
     const BigInteger shared("1234567890123456789012345678901234567890");
     const BigInteger factor(17);
+    const BigInteger offset("-1234567890123456789012345678901234567891");
+    const BigInteger sum(-1);
     const BigInteger modulus("9876543210987654321098765432109876543211");
     const QString expected = QStringLiteral("1234567890123456789012345678901234567890");
     const BigInteger product("20987654132098765413209876541320987654130");
@@ -405,6 +407,13 @@ void SecureArrayUnitTest::concurrentSharedBigInteger()
                     || copy.compare(shared) != 0)
                     ok = false;
                 BigInteger n = copy;
+                n += offset;
+                if (n != sum)
+                    ok = false;
+                n -= offset;
+                if (n != copy)
+                    ok = false;
+                n = copy;
                 n *= factor;
                 if (n != product)
                     ok = false;

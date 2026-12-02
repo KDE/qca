@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <limits>
 #include <span>
+#include <utility>
 
 namespace QCA {
 
@@ -28,19 +29,42 @@ void negateBinary(SecureArray &a)
 class BigInteger::Private : public QSharedData
 {
 public:
+    explicit Private(Botan::BigInt value = {}) { setValue(std::move(value)); }
+
+    const Botan::BigInt &value() const { return n; }
+
+    void setValue(Botan::BigInt &&value)
+    {
+        n = std::move(value);
+        // Fill Botan's lazy cache while the value is exclusively owned.
+        (void)n.sig_words();
+    }
+
+private:
     Botan::BigInt n;
 };
 
 struct BigIntegerBackendAccess
 {
-    // Botan may cache significant word counts or grow internal storage in
-    // const operations. Never operate directly on an implicitly shared
-    // BigInt; published storage is immutable, including its internal cache.
-    static Botan::BigInt get(const BigInteger &value) { return value.d.constData()->n; }
+    // Some const Botan methods can grow internal storage. Use copies for
+    // operations that have not been verified to leave shared values intact.
+    static Botan::BigInt copy(const BigInteger &value) { return value.d.constData()->value(); }
+
+    static void replace(BigInteger &target, Botan::BigInt value)
+    {
+        auto &data = target.d;
+        // Acquire the last release of another owner before reusing unique
+        // storage. Replacing shared storage avoids copying its old value.
+        if (data.constData()->ref.loadAcquire() == 1)
+            data->setValue(std::move(value));
+        else
+            data = new BigInteger::Private(std::move(value));
+    }
+
     static BigInteger make(Botan::BigInt value)
     {
         BigInteger result;
-        result.d->n = std::move(value);
+        result.d->setValue(std::move(value));
         return result;
     }
 };
@@ -51,9 +75,10 @@ BigInteger::BigInteger(int i) : d(new Private)
 {
     // Widen before negation, including INT_MIN.
     const auto wide = static_cast<qint64>(i);
-    d->n = Botan::BigInt::from_u64(static_cast<quint64>(wide < 0 ? -wide : wide));
+    auto value = Botan::BigInt::from_u64(static_cast<quint64>(wide < 0 ? -wide : wide));
     if (wide < 0)
-        d->n.set_sign(Botan::BigInt::Negative);
+        value.set_sign(Botan::BigInt::Negative);
+    d->setValue(std::move(value));
 }
 
 BigInteger::BigInteger(const char *c) : d(new Private) { fromString(QString::fromLatin1(c)); }
@@ -74,42 +99,39 @@ BigInteger &BigInteger::operator=(const QString &s)
     return *this;
 }
 
-// Evaluate from const storage before detaching the result. This also handles
-// self-aliasing and implicitly shared operands without order dependencies.
+// Botan's non-mutating add, subtract, multiply and compare only read the
+// operands once their significant-word counts are cached. Evaluate the result
+// before replacing either operand, including when both share the same data.
 BigInteger &BigInteger::operator+=(const BigInteger &i)
 {
-    auto lhs = BigIntegerBackendAccess::get(*this);
-    auto rhs = BigIntegerBackendAccess::get(i);
-    auto result = lhs + rhs;
-    d->n = std::move(result);
+    const auto &lhs = d.constData()->value();
+    const auto &rhs = i.d.constData()->value();
+    BigIntegerBackendAccess::replace(*this, lhs + rhs);
     return *this;
 }
 
 BigInteger &BigInteger::operator-=(const BigInteger &i)
 {
-    auto lhs = BigIntegerBackendAccess::get(*this);
-    auto rhs = BigIntegerBackendAccess::get(i);
-    auto result = lhs - rhs;
-    d->n = std::move(result);
+    const auto &lhs = d.constData()->value();
+    const auto &rhs = i.d.constData()->value();
+    BigIntegerBackendAccess::replace(*this, lhs - rhs);
     return *this;
 }
 
 BigInteger &BigInteger::operator*=(const BigInteger &i)
 {
-    auto lhs = BigIntegerBackendAccess::get(*this);
-    auto rhs = BigIntegerBackendAccess::get(i);
-    auto result = lhs * rhs;
-    d->n = std::move(result);
+    const auto &lhs = d.constData()->value();
+    const auto &rhs = i.d.constData()->value();
+    BigIntegerBackendAccess::replace(*this, lhs * rhs);
     return *this;
 }
 
 BigInteger &BigInteger::operator/=(const BigInteger &i)
 {
     try {
-        auto lhs = BigIntegerBackendAccess::get(*this);
-        auto rhs = BigIntegerBackendAccess::get(i);
-        auto result = lhs / rhs;
-        d->n = std::move(result);
+        const auto lhs = BigIntegerBackendAccess::copy(*this);
+        const auto rhs = BigIntegerBackendAccess::copy(i);
+        BigIntegerBackendAccess::replace(*this, lhs / rhs);
     } catch (const std::exception &) {
         qFatal("QCA: integer division error");
     }
@@ -119,10 +141,9 @@ BigInteger &BigInteger::operator/=(const BigInteger &i)
 BigInteger &BigInteger::operator%=(const BigInteger &i)
 {
     try {
-        auto lhs = BigIntegerBackendAccess::get(*this);
-        auto rhs = BigIntegerBackendAccess::get(i);
-        auto result = lhs % rhs;
-        d->n = std::move(result);
+        const auto lhs = BigIntegerBackendAccess::copy(*this);
+        const auto rhs = BigIntegerBackendAccess::copy(i);
+        BigIntegerBackendAccess::replace(*this, lhs % rhs);
     } catch (const std::exception &) {
         qFatal("QCA: integer modulo error");
     }
@@ -131,9 +152,7 @@ BigInteger &BigInteger::operator%=(const BigInteger &i)
 
 int BigInteger::compare(const BigInteger &n) const
 {
-    const auto lhs = BigIntegerBackendAccess::get(*this);
-    const auto rhs = BigIntegerBackendAccess::get(n);
-    return lhs.cmp(rhs);
+    return d.constData()->value().cmp(n.d.constData()->value());
 }
 
 QTextStream &operator<<(QTextStream &stream, const BigInteger &b)
@@ -143,7 +162,8 @@ QTextStream &operator<<(QTextStream &stream, const BigInteger &b)
 
 SecureArray BigInteger::toArray() const
 {
-    const auto n = BigIntegerBackendAccess::get(*this);
+    // Serialization reads the cached size and the words of the value.
+    const auto &n = d.constData()->value();
     const auto bytes = n.bytes();
     if (bytes == 0)
         return SecureArray(1);
@@ -162,7 +182,7 @@ SecureArray BigInteger::toArray() const
 void BigInteger::fromArray(const SecureArray &input)
 {
     if (input.isEmpty()) {
-        d->n = Botan::BigInt::zero();
+        BigIntegerBackendAccess::replace(*this, Botan::BigInt::zero());
         return;
     }
     const bool negative = (static_cast<unsigned char>(input[0]) & 0x80u) != 0;
@@ -173,12 +193,12 @@ void BigInteger::fromArray(const SecureArray &input)
         reinterpret_cast<const uint8_t *>(magnitude.constData()), static_cast<size_t>(magnitude.size())));
     if (negative)
         value.set_sign(Botan::BigInt::Negative);
-    d->n = std::move(value);
+    BigIntegerBackendAccess::replace(*this, std::move(value));
 }
 
 QString BigInteger::toString() const
 {
-    const auto decimal = BigIntegerBackendAccess::get(*this).to_dec_string();
+    const auto decimal = BigIntegerBackendAccess::copy(*this).to_dec_string();
     return QString::fromLatin1(decimal.data(), static_cast<int>(decimal.size()));
 }
 
@@ -211,7 +231,7 @@ bool BigInteger::fromString(const QString &s)
         }
         if (negative)
             value.set_sign(Botan::BigInt::Negative);
-        d->n = std::move(value);
+        BigIntegerBackendAccess::replace(*this, std::move(value));
         return true;
     } catch (const std::exception &) {
         return false;
@@ -223,27 +243,27 @@ namespace BigIntegerMath {
 BigInteger modPow(const BigInteger &base, const BigInteger &exponent, const BigInteger &modulus)
 {
     using Access = BigIntegerBackendAccess;
-    const auto m = Access::get(modulus);
-    const auto e = Access::get(exponent);
+    const auto m = Access::copy(modulus);
+    const auto e = Access::copy(exponent);
     if (m.signum() <= 0 || e.signum() < 0)
         return BigInteger(0);
     if (m == 1)
         return BigInteger(0);
     if (e.is_zero())
         return BigInteger(1);
-    return Access::make(Botan::power_mod(Access::get(base) % m, e, m));
+    return Access::make(Botan::power_mod(Access::copy(base) % m, e, m));
 }
 
 bool modInverse(const BigInteger &value, const BigInteger &modulus, BigInteger *inverse)
 {
     using Access = BigIntegerBackendAccess;
-    const auto m = Access::get(modulus);
+    const auto m = Access::copy(modulus);
     if (!inverse || m <= 1)
         return false;
-    auto result = Botan::inverse_mod(Access::get(value) % m, m);
+    auto result = Botan::inverse_mod(Access::copy(value) % m, m);
     if (result.is_zero())
         return false;
-    *inverse = Access::make(std::move(result));
+    Access::replace(*inverse, std::move(result));
     return true;
 }
 
