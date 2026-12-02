@@ -37,8 +37,9 @@ function(qca_configure_botan3 target)
     "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/config"
     "${snapshot}/include/public"
     "${snapshot}/include/internal")
+  # The embedded sources are Botan's own implementation, not API consumers.
   target_compile_definitions(${target} PRIVATE
-    Botan=QcaEmbeddedBotan BOTAN_DLL=)
+    BOTAN_IS_BEING_BUILT Botan=QcaEmbeddedBotan BOTAN_DLL=)
   set_property(TARGET ${target} PROPERTY CXX_STANDARD 20)
   set_property(TARGET ${target} PROPERTY CXX_STANDARD_REQUIRED ON)
 
