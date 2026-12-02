@@ -1,8 +1,9 @@
-# Experimental arithmetic backend
+# Private arithmetic backend
 
-The default backend embeds the pinned Botan arithmetic source subset from
-`dependencies.lock.json` and uses QCA's secure memory pool. The legacy arithmetic is retained temporarily as a comparison backend
-for regression review (#61).
+QCA embeds the pinned Botan 3 arithmetic source subset from
+`dependencies.lock.json` and uses QCA's secure memory pool. The historical
+Botan 1.6.2 comparison backend has been removed; older revisions remain
+available in Git history for reproducible comparisons.
 
 ## Building
 
@@ -38,5 +39,4 @@ Optional architecture-specific assembly modules are disabled. The public
 modular-power API does not guarantee a fixed secret exponent width or
 constant-time execution.
 
-CI checks both backends, sanitizers, comparative microbenchmarks, platform
-builds and an isolated offline build from an exported source archive.
+CI checks sanitizers, arithmetic microbenchmarks, platform builds and an isolated offline build from an exported source archive.

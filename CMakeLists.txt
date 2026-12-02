@@ -37,7 +37,6 @@ endif()
 option(BUILD_WITH_QT6 "Build with Qt 6" ON)
 option(BUILD_TESTS "Create test" ${_qca_build_tests_default})
 option(BUILD_TOOLS "Compile mozcerts and qcatool" ${_qca_build_tools_default})
-option(QCA_EXPERIMENTAL_BOTAN3 "Use the private Botan 3 arithmetic backend (OFF selects the legacy comparison backend)" ON)
 set(BUILD_PLUGINS "${_qca_build_plugins_default}" CACHE STRING
     "Plugins for building (also possible values: none, all and auto)")
 option(BUILD_OSSL_STATIC_PROVIDER "Build qca-ossl-provider for static QCA consumers" ON)
@@ -486,7 +485,7 @@ endif()
 
 include(CMakePackageConfigHelpers)
 set(QCA_CONFIG_NEEDS_THREADS OFF)
-if(QCA_EXPERIMENTAL_BOTAN3 AND NOT BUILD_SHARED_LIBS AND NOT WIN32)
+if(NOT BUILD_SHARED_LIBS AND NOT WIN32)
   set(QCA_CONFIG_NEEDS_THREADS ON)
 endif()
 configure_package_config_file(

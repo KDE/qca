@@ -29,7 +29,7 @@ function(qca_configure_botan3 target)
     endif()
     list(APPEND sources "${snapshot}/${rel}")
   endforeach()
-  message(STATUS "Experimental vendored Botan 3 arithmetic: ${count} upstream units")
+  message(STATUS "Vendored Botan 3 arithmetic: ${count} upstream units")
 
   target_sources(${target} PRIVATE ${sources}
     "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/allocator_adapter.cpp")
@@ -38,7 +38,7 @@ function(qca_configure_botan3 target)
     "${snapshot}/include/public"
     "${snapshot}/include/internal")
   target_compile_definitions(${target} PRIVATE
-    QCA_EXPERIMENTAL_BOTAN3 Botan=QcaEmbeddedBotan BOTAN_DLL=)
+    Botan=QcaEmbeddedBotan BOTAN_DLL=)
   set_property(TARGET ${target} PROPERTY CXX_STANDARD 20)
   set_property(TARGET ${target} PROPERTY CXX_STANDARD_REQUIRED ON)
 

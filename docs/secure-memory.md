@@ -184,12 +184,12 @@ mapping boundaries and exact shadow poisoning in ASan builds.
   mutex remain scaling limits when many mappings are live. Split or
   per-thread arenas would require lock-budget coordination and more
   bookkeeping for cross-thread free and retirement.
-- **Sized deallocation.** The bundled and experimental Botan adapters
-  know buffer sizes. Their free path still needs region lookup, live-head
+- **Sized deallocation.** The private Botan arithmetic adapter
+  knows buffer sizes. Their free path still needs region lookup, live-head
   validation, wiping and the same synchronization. The direct tag
   already supplies the length in the measured arithmetic workloads.
   A second private deallocation interface offered little leverage there,
-  and the existing allocate/free entry points work with both backends.
+  and the existing allocate/free entry points suffice.
 
 ## Reproducing the benchmark
 

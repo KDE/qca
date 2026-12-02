@@ -57,57 +57,11 @@ endif()
 
 INCLUDE_DIRECTORIES(support ${CMAKE_CURRENT_SOURCE_DIR})
 
-if(QCA_EXPERIMENTAL_BOTAN3)
-  list(APPEND SOURCES qca_bigint_botan3.cpp)
-else()
-# Legacy Botan tools
-SET( botan_BASE botantools/botan )
-
-
-INCLUDE_DIRECTORIES(support ${botan_BASE} ${CMAKE_CURRENT_SOURCE_DIR})
-
-ADD_DEFINITIONS(
-    -DBOTAN_TYPES_QT
-    -DBOTAN_NO_INIT_H
-    -DBOTAN_NO_CONF_H
-    -DBOTAN_TOOLS_ONLY
-    -DBOTAN_MINIMAL_BIGINT
-)
-
-ADD_DEFINITIONS(
-  -DBOTAN_MP_WORD_BITS=32
-  -DBOTAN_KARAT_MUL_THRESHOLD=12
-  -DBOTAN_KARAT_SQR_THRESHOLD=12
-)
-
-SET( botan_SOURCES
-    ${botan_BASE}/util.cpp
-    ${botan_BASE}/exceptn.cpp
-    ${botan_BASE}/charset.cpp
-    ${botan_BASE}/mp_comba.cpp
-    ${botan_BASE}/mp_mul.cpp
-    ${botan_BASE}/mp_shift.cpp
-    ${botan_BASE}/mp_misc.cpp
-    ${botan_BASE}/divide.cpp
-    ${botan_BASE}/big_base.cpp
-    ${botan_BASE}/big_code.cpp
-    ${botan_BASE}/big_io.cpp
-    ${botan_BASE}/big_ops2.cpp
-    ${botan_BASE}/big_ops3.cpp
-    ${botan_BASE}/bit_ops.cpp
-    ${botan_BASE}/mp_asm.cpp
-    ${botan_BASE}/mp_mulop.cpp
-    ${botan_BASE}/parsing.cpp
-)
-
-SET( SOURCES ${SOURCES} ${botan_SOURCES} qca_bigint.cpp)
-endif()
+list(APPEND SOURCES qca_bigint.cpp)
 
 add_library(${QCA_LIB_NAME} ${SOURCES}  ${public_HEADERS})
-if(QCA_EXPERIMENTAL_BOTAN3)
-  include(botan3/ConfigureBotan3.cmake)
-  qca_configure_botan3(${QCA_LIB_NAME})
-endif()
+include(botan3/ConfigureBotan3.cmake)
+qca_configure_botan3(${QCA_LIB_NAME})
 if(NOT TARGET Qca${QCA_LIB_MAJOR_VERSION}::Qca)
   add_library(Qca${QCA_LIB_MAJOR_VERSION}::Qca ALIAS ${QCA_LIB_NAME})
 endif()
@@ -170,8 +124,6 @@ if(NOT DEVELOPER_MODE)
           PUBLIC_HEADER DESTINATION "${QCA_FULL_INCLUDE_INSTALL_DIR}" INCLUDES DESTINATION "${QCA_FULL_INCLUDE_INSTALL_DIR}"
   )
   install_pdb(${QCA_LIB_NAME} ${QCA_BINARY_INSTALL_DIR})
-  if(QCA_EXPERIMENTAL_BOTAN3)
-    install(FILES botan3/upstream/LICENSE
-            DESTINATION "${QCA_DATA_INSTALL_DIR}/licenses/botan3")
-  endif()
+  install(FILES botan3/upstream/LICENSE
+          DESTINATION "${QCA_DATA_INSTALL_DIR}/licenses/botan3")
 endif()

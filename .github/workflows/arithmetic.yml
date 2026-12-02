@@ -1,4 +1,4 @@
-name: Botan 3 arithmetic experiment
+name: BigInteger arithmetic
 
 on:
   pull_request:
@@ -8,14 +8,14 @@ on:
       - 'unittest/**'
       - 'CMakeLists.txt'
       - 'dependencies.lock.json'
-      - '.github/workflows/botan3-experiment.yml'
+      - '.github/workflows/arithmetic.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  compare:
+  benchmark:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -26,45 +26,39 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake ninja-build g++ qt6-base-dev python3
-      - name: Build and compare on the same runner
+      - name: Build, test and benchmark arithmetic
         shell: bash
         run: |
           set -euo pipefail
-          for backend in legacy botan3; do
-            opts=(-DQCA_EXPERIMENTAL_BOTAN3=OFF)
-            if [[ "$backend" == botan3 ]]; then
-              opts=(-DQCA_EXPERIMENTAL_BOTAN3=ON)
-            fi
-            cmake -S . -B "build-$backend" -G Ninja \
-              -DCMAKE_BUILD_TYPE=Release -DBUILD_WITH_QT6=ON \
-              "-DCMAKE_CXX_FLAGS=-ffunction-sections -fdata-sections" "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--gc-sections" \
-              -DBUILD_PLUGINS=none -DBUILD_OSSL_STATIC_PROVIDER=OFF \
-              -DBUILD_TOOLS=OFF -DBUILD_TESTS=ON "${opts[@]}"
-            cmake --build "build-$backend" --parallel 2 --target bigintunittest bigintmodunittest securearrayunittest
-            ctest --test-dir "build-$backend" -R '^(BigInteger|BigIntegerModularArithmetic|SecureArray)$' \
-              --output-on-failure --no-tests=error
-            core=$(find "build-$backend" -type f -name 'libqca*.so*' -print -quit)
-            test -n "$core"
-            echo "$backend library: $(stat -c %s "$core") bytes"
-            size "$core"
-            ldd "$core" | tee "$backend-ldd.txt"
-            if grep -Ei 'lib(botan|ssl|crypto)\\.so' "$backend-ldd.txt"; then exit 1; fi
-            nm -D --defined-only "$core" | c++filt > "$backend-symbols.txt"
-            if grep -E '(QcaEmbeddedBotan|Botan::)' "$backend-symbols.txt"; then exit 1; fi
-            bench=$(find "build-$backend" -type f -name bigintmodunittest -print -quit)
-            QCA_BIGINT_BENCHMARK=1 "$bench" benchmarkPower benchmarkInverse -iterations 100 -median 3 \
-              | tee "$backend-benchmark.txt"
-            QCA_BIGINT_BENCHMARK=1 "$bench" benchmarkModular -iterations 10 -median 3 \
-              | tee "$backend-modular-benchmark.txt"
-            basic=$(find "build-$backend" -type f -name bigintunittest -print -quit)
-            QT_QPA_PLATFORM=offscreen QCA_BIGINT_BENCHMARK=1 "$basic" benchmarkArithmetic -minimumtotal 100 -median 3 \
-              | tee "$backend-arithmetic-benchmark.txt"
-          done
-      - name: Preserve comparative measurements
+          cmake -S . -B "build-arithmetic" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_WITH_QT6=ON \
+            "-DCMAKE_CXX_FLAGS=-ffunction-sections -fdata-sections" "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--gc-sections" \
+            -DBUILD_PLUGINS=none -DBUILD_OSSL_STATIC_PROVIDER=OFF \
+            -DBUILD_TOOLS=OFF -DBUILD_TESTS=ON
+          cmake --build "build-arithmetic" --parallel 2 --target bigintunittest bigintmodunittest securearrayunittest
+          ctest --test-dir "build-arithmetic" -R '^(BigInteger|BigIntegerModularArithmetic|SecureArray)$' \
+            --output-on-failure --no-tests=error
+          core=$(find "build-arithmetic" -type f -name 'libqca*.so*' -print -quit)
+          test -n "$core"
+          echo "QCA library: $(stat -c %s "$core") bytes"
+          size "$core"
+          ldd "$core" | tee "arithmetic-ldd.txt"
+          if grep -Ei 'lib(botan|ssl|crypto)\.so' "arithmetic-ldd.txt"; then exit 1; fi
+          nm -D --defined-only "$core" | c++filt > "arithmetic-symbols.txt"
+          if grep -E '(QcaEmbeddedBotan|Botan::)' "arithmetic-symbols.txt"; then exit 1; fi
+          bench=$(find "build-arithmetic" -type f -name bigintmodunittest -print -quit)
+          QCA_BIGINT_BENCHMARK=1 "$bench" benchmarkPower benchmarkInverse -iterations 100 -median 3 \
+            | tee "arithmetic-benchmark.txt"
+          QCA_BIGINT_BENCHMARK=1 "$bench" benchmarkModular -iterations 10 -median 3 \
+            | tee "arithmetic-modular-benchmark.txt"
+          basic=$(find "build-arithmetic" -type f -name bigintunittest -print -quit)
+          QT_QPA_PLATFORM=offscreen QCA_BIGINT_BENCHMARK=1 "$basic" benchmarkArithmetic -minimumtotal 100 -median 3 \
+            | tee "arithmetic-arithmetic-benchmark.txt"
+      - name: Preserve arithmetic measurements
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: botan3-comparison
+          name: bigint-benchmarks
           path: |
             *-benchmark.txt
             *-ldd.txt
@@ -99,14 +93,14 @@ jobs:
           test ! -e .git
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_WITH_QT6=ON -DBUILD_PLUGINS=none -DBUILD_OSSL_STATIC_PROVIDER=OFF \
-            -DBUILD_TESTS=ON -DBUILD_TOOLS=OFF -DQCA_EXPERIMENTAL_BOTAN3=ON \
+            -DBUILD_TESTS=ON -DBUILD_TOOLS=OFF \
             -DCMAKE_DISABLE_FIND_PACKAGE_Git=TRUE -DCMAKE_DISABLE_FIND_PACKAGE_Python3=TRUE
           cmake --build build --parallel 2 --target bigintunittest bigintmodunittest securearrayunittest
           ctest --test-dir build -R '^(BigInteger|BigIntegerModularArithmetic|SecureArray)$' --output-on-failure --no-tests=error
           EOF
 
   desktop:
-    name: Modern arithmetic (${{ matrix.os }}, shared=${{ matrix.shared }})
+    name: Arithmetic (${{ matrix.os }}, shared=${{ matrix.shared }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 35
     strategy:
@@ -138,21 +132,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cmake -S . -B build-modern -G Ninja \
+          cmake -S . -B build-arithmetic -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_WITH_QT6=ON -DBUILD_SHARED_LIBS=${{ matrix.shared }} \
             -DBUILD_PLUGINS=none -DBUILD_OSSL_STATIC_PROVIDER=OFF -DBUILD_TOOLS=OFF -DBUILD_TESTS=ON \
-            -DOSX_FRAMEWORK=OFF -DQCA_EXPERIMENTAL_BOTAN3=ON
-          cmake --build build-modern --parallel 2 --target bigintunittest bigintmodunittest securearrayunittest
+            -DOSX_FRAMEWORK=OFF
+          cmake --build build-arithmetic --parallel 2 --target bigintunittest bigintmodunittest securearrayunittest
           if [[ "$RUNNER_OS" == Windows ]]; then
-            export PATH="$(cygpath -u "$QT_ROOT_DIR")/bin:$PWD/build-modern/bin:$PWD/build-modern/lib:$PATH"
+            export PATH="$(cygpath -u "$QT_ROOT_DIR")/bin:$PWD/build-arithmetic/bin:$PWD/build-arithmetic/lib:$PATH"
           else
             export DYLD_FRAMEWORK_PATH="$QT_ROOT_DIR/lib:${DYLD_FRAMEWORK_PATH:-}"
-            export DYLD_LIBRARY_PATH="$PWD/build-modern/lib:${DYLD_LIBRARY_PATH:-}"
+            export DYLD_LIBRARY_PATH="$PWD/build-arithmetic/lib:${DYLD_LIBRARY_PATH:-}"
           fi
-          ctest --test-dir build-modern -R '^(BigInteger|BigIntegerModularArithmetic|SecureArray)$' --output-on-failure --no-tests=error
+          ctest --test-dir build-arithmetic -R '^(BigInteger|BigIntegerModularArithmetic|SecureArray)$' --output-on-failure --no-tests=error
 
   android:
-    name: Modern arithmetic (Android ${{ matrix.abi }})
+    name: Arithmetic (Android ${{ matrix.abi }})
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
@@ -179,7 +173,7 @@ jobs:
           target: android
           arch: ${{ matrix.qt_arch }}
           cache: true
-      - name: Build native provider with modern BigInteger
+      - name: Build native provider with BigInteger
         shell: bash
         env:
           ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
@@ -187,16 +181,16 @@ jobs:
           set -euo pipefail
           qt_cmake=$(find "$QT_ROOT_DIR" -type f -name qt-cmake -print -quit)
           test -n "$qt_cmake"
-          "$qt_cmake" -S . -B build-modern -G Ninja \
+          "$qt_cmake" -S . -B build-arithmetic -G Ninja \
             -DCMAKE_BUILD_TYPE=Release -DANDROID_PLATFORM=android-28 \
             -DBUILD_WITH_QT6=ON -DBUILD_SHARED_LIBS=OFF -DLOAD_SHARED_PLUGINS=OFF \
             -DBUILD_PLUGINS=android -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF \
             -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE -DQCA_ANDROID_OPENSSL_FETCH=OFF \
-            -DQCA_ANDROID_NATIVE_TEST=ON -DQCA_EXPERIMENTAL_BOTAN3=ON
-          cmake --build build-modern --target qca_android_native_smoke
+            -DQCA_ANDROID_NATIVE_TEST=ON
+          cmake --build build-arithmetic --target qca_android_native_smoke
       - name: Package smoke test
         if: matrix.abi == 'x86_64'
-        run: cmake --build build-modern --target qca_android_native_smoke_make_apk
+        run: cmake --build build-arithmetic --target qca_android_native_smoke_make_apk
       - name: Enable KVM
         if: matrix.abi == 'x86_64'
         run: |
@@ -211,4 +205,4 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: bash unittest/androidnative/run-apk.sh build-modern
+          script: bash unittest/androidnative/run-apk.sh build-arithmetic

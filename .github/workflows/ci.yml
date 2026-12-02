@@ -147,7 +147,7 @@ jobs:
         run: ctest --test-dir build -R '^KeyDerivationFunction$' --output-on-failure --no-tests=error
 
   linux-sanitizers:
-    name: Linux sanitizers (${{ matrix.name }}, ${{ matrix.backend }})
+    name: Linux sanitizers (${{ matrix.name }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -156,16 +156,8 @@ jobs:
         include:
           - name: ASan + LSan + UBSan
             flags: address,undefined
-            backend: legacy
           - name: TSan
             flags: thread
-            backend: legacy
-          - name: ASan + LSan + UBSan
-            flags: address,undefined
-            backend: botan3
-          - name: TSan
-            flags: thread
-            backend: botan3
     env:
       CC: clang-18
       CXX: clang++-18
@@ -247,14 +239,9 @@ jobs:
       - name: Configure instrumented QCA and plugins
         env:
           SANITIZERS: ${{ matrix.flags }}
-          BACKEND: ${{ matrix.backend }}
         run: |
           set -euo pipefail
           flags="-fsanitize=$SANITIZERS -fno-omit-frame-pointer -fno-sanitize-recover=all"
-          backend_opts=(-DQCA_EXPERIMENTAL_BOTAN3=OFF)
-          if [[ "$BACKEND" == botan3 ]]; then
-            backend_opts=(-DQCA_EXPERIMENTAL_BOTAN3=ON)
-          fi
           cmake -S . -B build-sanitizers -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
             -DCMAKE_C_FLAGS="$flags" \
@@ -263,7 +250,7 @@ jobs:
             -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=$SANITIZERS" \
             -DCMAKE_MODULE_LINKER_FLAGS="-fsanitize=$SANITIZERS" \
             -DBUILD_WITH_QT6=ON -DBUILD_PLUGINS='ossl;cyrus-sasl' \
-            -DBUILD_TESTS=ON "${backend_opts[@]}"
+            -DBUILD_TESTS=ON
           if [[ "$SANITIZERS" == thread ]]; then
             grep -Fx "Qt6_DIR:PATH=$RUNNER_TEMP/qt-tsan/lib/cmake/Qt6" build-sanitizers/CMakeCache.txt
           fi
