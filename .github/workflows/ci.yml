@@ -648,6 +648,7 @@ jobs:
         shell: bash
         run: |
           cmake --install build
+          test -n "$(find sdk -type f -name '*qca-android*.so' -print -quit)"
           mv sdk relocated-sdk
       - name: Compile relocated SDK consumer
         shell: bash

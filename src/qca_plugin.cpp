@@ -775,6 +775,14 @@ int ProviderManager::get_default_priority(const QString &name) const
         if (sname == name)
             return spriority;
     }
+#ifdef Q_OS_ANDROID
+    // Keep the existing OpenSSL preference when both SDK providers are
+    // installed. Explicit application configuration still takes precedence.
+    if (name == QLatin1String("qca-ossl"))
+        return 0;
+    if (name == QLatin1String("qca-android"))
+        return 1;
+#endif
     return -1;
 }
 

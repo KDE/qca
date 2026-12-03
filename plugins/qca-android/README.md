@@ -5,7 +5,10 @@ Provider name: `qca-android`.
 Select explicitly with `-DBUILD_PLUGINS=android`. The provider uses the
 Android Java cryptography APIs through JNI, requires no Java companion
 library, Qt Network or separately deployed OpenSSL library, and does not
-change the existing Android default provider selection.
+change the default CMake provider selection. Android release SDKs also
+include this provider alongside OpenSSL and Cyrus SASL. OpenSSL retains
+precedence over JCA unless the application explicitly changes provider
+priorities or selects a provider by name.
 
 The initial capabilities are SecureRandom, MD5/SHA-1/SHA-2 digests,
 HMAC over cloneable native digests (RFC 2104), and AES-128/192/256-GCM.

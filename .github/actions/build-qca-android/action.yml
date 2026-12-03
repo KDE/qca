@@ -95,7 +95,7 @@ runs:
           -DQCA_ANDROID_OPENSSL_FETCH=OFF \
           -DUSE_RELATIVE_PATHS=ON \
           -DBUILD_WITH_QT6=ON -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF \
-          -DBUILD_PLUGINS='ossl;cyrus-sasl' \
+          -DBUILD_PLUGINS='ossl;cyrus-sasl;android' \
           -DSasl2_ROOT="$PWD/cyrus" -DSASL2_USE_STATIC_LIBS=ON
         cmake --build build
     - name: Verify shared OpenSSL dependencies
@@ -111,3 +111,12 @@ runs:
         printf '%s\n' "$deps"
         grep -F 'Shared library: [libcrypto_3.so]' <<< "$deps"
         grep -F 'Shared library: [libssl_3.so]' <<< "$deps"
+
+        native_provider=$(find build -type f -name '*qca-android*.so' -print -quit)
+        test -n "$native_provider"
+        native_deps=$("$readelf" -d "$native_provider")
+        printf '%s\n' "$native_deps"
+        if grep NEEDED <<< "$native_deps" | grep -Ei 'lib(ssl|crypto|Qt[56]Network)'; then
+          echo 'Android JCA provider has an unexpected direct dependency' >&2
+          exit 1
+        fi

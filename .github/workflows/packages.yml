@@ -389,6 +389,7 @@ jobs:
           mkdir -p sdk/share/licenses/qca3/cyrus-sasl
           cp cyrus/licenses/COPYING sdk/share/licenses/qca3/cyrus-sasl/COPYING
           test -n "$(find sdk -type f -name '*qca-ossl*.so' -print -quit)"
+          test -n "$(find sdk -type f -name '*qca-android*.so' -print -quit)"
           cyrus_plugin=$(find sdk -type f -name '*qca-cyrus-sasl*.so' -print -quit)
           test -n "$cyrus_plugin"
           if readelf -d "$cyrus_plugin" | grep NEEDED | grep -Ei 'libsasl|sasl2'; then

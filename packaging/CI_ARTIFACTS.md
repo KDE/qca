@@ -5,7 +5,8 @@ The workflows are intentionally split by responsibility.
 ## Build and test
 
 `.github/workflows/ci.yml` verifies that QCA builds on Linux, Windows, macOS and
-Android. The required provider set is fixed to `ossl;cyrus-sasl`. This workflow
+Android. The required provider set includes `ossl;cyrus-sasl`, plus
+`android` for Android SDK builds. This workflow
 does not publish SDK or package artifacts.
 
 Linux uses the distribution Cyrus SASL. Windows, macOS and Android consume the
