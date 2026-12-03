@@ -58,6 +58,9 @@
 #ifdef HAVE_SYS_FILIO_H
 #include <sys/filio.h>
 #endif
+#ifndef FIONREAD
+#include <sys/socket.h>
+#endif
 #endif
 
 #define USE_POLL
