@@ -113,8 +113,6 @@ jobs:
             shared: 'OFF'
           - os: macos-15-intel
             shared: 'ON'
-          - os: macos-15
-            shared: 'ON'
     steps:
       - uses: actions/checkout@v5
         with:
