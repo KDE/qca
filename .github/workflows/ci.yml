@@ -115,6 +115,8 @@ jobs:
           dpkg -L libsasl2-modules | grep -E '/libscram\.so'
       - run: |
           cmake -S . -B build -G Ninja \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/qca-sdk" \
+            -DQCA_INSTALL_IN_QT_PREFIX=OFF -DUSE_RELATIVE_PATHS=ON \
             -DBUILD_WITH_QT6=ON -DBUILD_PLUGINS='ossl;cyrus-sasl' \
             -DBUILD_TESTS=ON
       - run: cmake --build build
@@ -123,6 +125,10 @@ jobs:
           QCA_SASL_TEST_ENABLE: '1'
           QCA_TEST_REQUIRE_ARGON2ID_PROVIDER: qca-ossl
         run: ctest --test-dir build --output-on-failure
+      - name: Verify installed CMake consumer survives same-ABI upgrade
+        run: |
+          cmake --install build
+          bash unittest/cmake/soname-upgrade.sh "$RUNNER_TEMP/qca-sdk"
 
   linux-argon2id:
     name: Argon2id with OpenSSL 3.5+
