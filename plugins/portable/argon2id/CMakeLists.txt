@@ -40,6 +40,13 @@ set(argon2_c_sources
   upstream/src/encoding.c
   upstream/src/ref.c
   upstream/src/blake2/blake2b.c)
+# Keep vendored upstream sources unmodified and independent of the
+# embedding application's warning policy. Our C++ wrapper remains strict.
+if(MSVC)
+  set_property(SOURCE ${argon2_c_sources} APPEND PROPERTY COMPILE_OPTIONS /w /WX-)
+elseif(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  set_property(SOURCE ${argon2_c_sources} APPEND PROPERTY COMPILE_OPTIONS -w)
+endif()
 foreach(symbol IN LISTS argon2_symbols)
   set_property(SOURCE ${argon2_c_sources} APPEND PROPERTY
     COMPILE_DEFINITIONS "${symbol}=qca_internal_${symbol}")
