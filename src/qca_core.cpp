@@ -94,14 +94,14 @@ public:
     QMutex                     config_mutex;
     QMutex                     logger_mutex;
 
-    Global()
+    explicit Global(ProviderDiscovery discovery)
     {
         refs       = 0;
         loaded     = false;
         first_scan = false;
         rng        = nullptr;
         logger     = nullptr;
-        manager    = new ProviderManager;
+        manager    = new ProviderManager(discovery);
     }
 
     ~Global()
@@ -192,10 +192,12 @@ static bool features_have(const QStringList &have, const QStringList &want)
     return true;
 }
 
-void init(MemoryMode mode, int prealloc)
+void init(MemoryMode mode, int prealloc, ProviderDiscovery discovery)
 {
     QMutexLocker locker(global_mutex());
     if (global) {
+        if (discovery == ProviderDiscovery::ExplicitOnly && global->manager->discovery() != discovery)
+            qFatal("QCA: explicit provider discovery must be selected at first initialization");
         ++(global->refs);
         return;
     }
@@ -226,7 +228,7 @@ void init(MemoryMode mode, int prealloc)
     // plugins that have active objects (notably KeyStore).  we'll use a
     // post routine to force qca to deinit first.
     try {
-        global = new Global;
+        global = new Global(discovery);
         ++(global->refs);
         qAddPostRoutine(deinit);
     } catch (...) {
@@ -235,6 +237,11 @@ void init(MemoryMode mode, int prealloc)
         secureMemoryDeinit();
         throw;
     }
+}
+
+void init(MemoryMode mode, int prealloc)
+{
+    init(mode, prealloc, ProviderDiscovery::Automatic);
 }
 
 void init()
@@ -898,6 +905,11 @@ Provider::Context *getContext(const QString &type, Provider *_p)
 Initializer::Initializer(MemoryMode m, int prealloc)
 {
     init(m, prealloc);
+}
+
+Initializer::Initializer(MemoryMode m, int prealloc, ProviderDiscovery discovery)
+{
+    init(m, prealloc, discovery);
 }
 
 Initializer::~Initializer()

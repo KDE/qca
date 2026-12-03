@@ -35,7 +35,8 @@ class ProviderItem;
 class ProviderManager
 {
 public:
-    ProviderManager();
+    explicit ProviderManager(ProviderDiscovery discovery);
+    ProviderDiscovery discovery() const { return discovery_; }
     ~ProviderManager();
 
     void         scan();
@@ -63,6 +64,7 @@ private:
     QList<ProviderItem *> providerItemList;
     ProviderList          providerList;
     Provider             *def;
+    const ProviderDiscovery discovery_;
     bool                  scanned_static;
     void                  addItem(ProviderItem *i, int priority);
     bool                  haveAlready(const QString &name) const;

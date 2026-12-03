@@ -167,6 +167,29 @@ QCA_EXPORT void init();
 QCA_EXPORT void init(MemoryMode m, int prealloc);
 
 /**
+   Select how this QCA instance discovers external providers.
+
+   ExplicitOnly leaves the built-in provider available but disables discovery
+   of both Qt static plugins and filesystem plugins. External providers must
+   be registered with insertProvider(). Use this when independently linked
+   static QCA instances coexist in a process.
+*/
+enum class ProviderDiscovery
+{
+    Automatic,
+    ExplicitOnly
+};
+
+/**
+   Initialise QCA with a provider discovery policy. The policy is fixed for
+   the lifetime of the initialized instance. Existing init() overloads and
+   Initializers preserve the policy of an already initialized instance.
+   Requesting ExplicitOnly after automatic initialization is a fatal error:
+   isolation must be established before any provider can be discovered.
+*/
+QCA_EXPORT void init(MemoryMode m, int prealloc, ProviderDiscovery discovery);
+
+/**
    Clean up routine
 
    This routine cleans up %QCA, including memory allocations
@@ -679,6 +702,9 @@ public:
        in units of 1024 bytes (1K).
     */
     explicit Initializer(MemoryMode m = Practical, int prealloc = 64);
+
+    /** Initialise with an explicit provider discovery policy; see init(). */
+    Initializer(MemoryMode m, int prealloc, ProviderDiscovery discovery);
     ~Initializer();
 
     Initializer(const Initializer &)            = delete;

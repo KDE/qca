@@ -35,6 +35,7 @@ private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
     void testInsertRemovePlugin();
+    void testExplicitProviderDiscovery();
 
 private:
     QCA::Initializer *m_init;

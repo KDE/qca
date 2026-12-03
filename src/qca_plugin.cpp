@@ -300,7 +300,7 @@ private:
     }
 };
 
-ProviderManager::ProviderManager()
+ProviderManager::ProviderManager(ProviderDiscovery discovery) : discovery_(discovery)
 {
     g_pluginman    = this;
     def            = nullptr;
@@ -318,6 +318,10 @@ ProviderManager::~ProviderManager()
 
 void ProviderManager::scan()
 {
+    // Qt's static plugin registry is process-wide, not QCA-instance-local.
+    if (discovery_ == ProviderDiscovery::ExplicitOnly)
+        return;
+
     QMutexLocker locker(&providerMutex);
 
     // check static first, but only once

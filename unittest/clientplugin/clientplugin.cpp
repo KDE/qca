@@ -93,6 +93,42 @@ void ClientPlugin::testInsertRemovePlugin()
     QVERIFY(provider.isNull());
 }
 
+void ClientPlugin::testExplicitProviderDiscovery()
+{
+    // The normal configuration imports actual static providers when built
+    // statically, or loads the providers from disk in a shared build.
+    QStringList automaticProviders;
+    for (auto *provider : QCA::providers())
+        automaticProviders.append(provider->name());
+
+    delete m_init;
+    m_init = nullptr;
+    {
+        QCA::Initializer explicitInit(QCA::Practical, 64, QCA::ProviderDiscovery::ExplicitOnly);
+        // Ordinary nested initializers cannot re-enable discovery.
+        QCA::Initializer nested;
+        QVERIFY(QCA::providers().isEmpty());
+        QVERIFY(QCA::defaultProvider());
+        QPointer<TestClientProvider> provider = new TestClientProvider;
+        QVERIFY(QCA::insertProvider(provider, 10));
+        QCA::scanForPlugins();
+        QCOMPARE(QCA::providers().size(), 1);
+        QCOMPARE(QCA::findProvider(providerName), provider.data());
+        for (const auto &name : automaticProviders)
+            QVERIFY(!QCA::findProvider(name));
+        QVERIFY(QCA::unloadProvider(providerName));
+        QVERIFY(provider.isNull());
+        QCA::scanForPlugins();
+        QVERIFY(QCA::providers().isEmpty());
+    }
+    // Full teardown permits a different policy for the next lifetime.
+    m_init = new QCA::Initializer;
+    QStringList restoredProviders;
+    for (auto *provider : QCA::providers())
+        restoredProviders.append(provider->name());
+    QCOMPARE(restoredProviders, automaticProviders);
+}
+
 QTEST_MAIN(ClientPlugin)
 
 #include "clientplugin.moc"
