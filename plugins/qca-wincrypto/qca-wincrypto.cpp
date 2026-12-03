@@ -44,6 +44,7 @@
 #include <limits>
 
 #include "../portable/argon2id/portable_argon2id.h"
+#include "../portable/hmac_kdf.h"
 
 using namespace QCA;
 
@@ -390,16 +391,6 @@ private:
     SecureObject       _object;
 };
 
-// HMAC(key, data) in one call, for HKDF.
-SecureArray hmac(WinCryptoProvider *provider, Algorithm algorithm, const SecureArray &key, const MemoryRegion &data)
-{
-    HashObject object;
-    const auto info = provider->algorithmInfo(algorithm);
-    if (!object.create(info, &key))
-        return {};
-    object.update(data.constData(), data.size());
-    return object.finish(info.hashLength);
-}
 
 }
 
@@ -598,67 +589,6 @@ public:
             }
             count = count > std::numeric_limits<unsigned>::max() / 2 ? std::numeric_limits<unsigned>::max() : count * 2;
         } while (true);
-    }
-
-private:
-    Algorithm _algorithm;
-};
-
-//----------------------------------------------------------------------------
-// HKDF (RFC 5869) on CNG's HMAC
-//----------------------------------------------------------------------------
-class WinCryptoHkdfContext : public HKDFContext
-{
-    Q_OBJECT
-public:
-    WinCryptoHkdfContext(Algorithm hmacAlgorithm, Provider *p, const QString &type)
-        : HKDFContext(p, type)
-        , _algorithm(hmacAlgorithm)
-    {
-    }
-
-    Context *clone() const override
-    {
-        return new WinCryptoHkdfContext(*this);
-    }
-
-    SymmetricKey makeKey(const SecureArray          &secret,
-                         const InitializationVector &salt,
-                         const InitializationVector &info,
-                         unsigned int                keyLength) override
-    {
-        WinCryptoProvider *p      = cng(provider());
-        const int          length = p->hashLength(_algorithm);
-        if (length <= 0 || keyLength == 0 || keyLength > 255u * unsigned(length))
-            return SymmetricKey();
-
-        // Extract: a missing salt is a string of zeros as long as the hash.
-        const SecureArray prk =
-            hmac(p, _algorithm, salt.isEmpty() ? SecureArray(length, 0) : SecureArray(salt), secret);
-        if (prk.size() != length)
-            return SymmetricKey();
-
-        // Expand.
-        SecureArray out(int(keyLength), 0);
-        SecureArray previous;
-        unsigned    offset = 0;
-        HashObject  object;
-        const auto  infoAlgorithm = p->algorithmInfo(_algorithm);
-        for (unsigned counter = 1; offset < keyLength; ++counter) {
-            if (!object.create(infoAlgorithm, &prk))
-                return SymmetricKey();
-            object.update(previous.constData(), previous.size());
-            object.update(info.constData(), info.size());
-            const char countByte = char(counter);
-            object.update(&countByte, 1);
-            previous = object.finish(length);
-            if (previous.size() != length)
-                return SymmetricKey();
-            const auto take = qMin(unsigned(length), keyLength - offset);
-            std::memcpy(out.data() + offset, previous.constData(), take);
-            offset += take;
-        }
-        return out;
     }
 
 private:
@@ -1229,7 +1159,7 @@ Provider::Context *WinCryptoProvider::createContext(const QString &type)
     if (type == QLatin1String("argon2id"))
         return QcaPortable::createArgon2idContext(this);
     if (type == QLatin1String("hkdf(sha256)"))
-        return new WinCryptoHkdfContext(Algorithm::HmacSHA256, this, type);
+        return new QcaPortable::HmacHkdfContext(this, QStringLiteral("sha256"), 32);
     for (int bits : aesKeyBits)
         for (const auto &mode : modeTypes)
             if (type == aesType(bits, mode))

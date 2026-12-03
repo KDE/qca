@@ -41,7 +41,15 @@ adb install -r "$apk"
 adb logcat -c
 adb shell am start -W -n org.qtproject.qca.native_test/org.qtproject.qt.android.bindings.QtActivity
 for i in $(seq 1 60); do
-  adb logcat -d > android-native.log
+  if adb logcat -d > android-native.log; then
+    :
+  else
+    status=$?
+    echo "ADB logcat failed (exit $status, poll $i/60)" >&2
+    adb devices -l >&2 || true
+    sleep 2
+    continue
+  fi
   if grep -q QCA_ANDROID_NATIVE_FAIL android-native.log; then
     cat android-native.log
     exit 1

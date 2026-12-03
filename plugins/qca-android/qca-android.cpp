@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 #include <QtCrypto>
 #include <QtPlugin>
+#include "../portable/hmac_kdf.h"
+#include "../portable/argon2id/portable_argon2id.h"
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
 #include <QJniEnvironment>
 #else
@@ -655,9 +657,17 @@ private:
             if (!digest.setup(spec.java))
                 continue;
             Digest copy(digest);
-            if (copy.final().size() == spec.size && digest.final().size() == spec.size)
+            if (copy.final().size() == spec.size && digest.final().size() == spec.size) {
                 available << QLatin1String(spec.qca) << macName(spec);
+                const QString algorithm = QLatin1String(spec.qca);
+                if (algorithm != QLatin1String("md5"))
+                    available << QStringLiteral("pbkdf2(%1)").arg(algorithm);
+                if (algorithm.startsWith(QLatin1String("sha2")) || algorithm == QLatin1String("sha384")
+                    || algorithm == QLatin1String("sha512"))
+                    available << QStringLiteral("hkdf(%1)").arg(algorithm);
+            }
         }
+        available << QStringLiteral("argon2id");
         for (int size : {16, 24, 32}) {
             SymmetricKey key{SecureArray(size)};
             InitializationVector iv{SecureArray(12)};
@@ -675,11 +685,18 @@ public:
             return nullptr;
         if (type == QLatin1String("random"))
             return new AndroidRandom(this, api->random);
+        if (type == QLatin1String("argon2id"))
+            return QcaPortable::createArgon2idContext(this);
         for (const auto &spec : hashes) {
             if (type == QLatin1String(spec.qca))
                 return new AndroidHash(this, type, spec, api->digest);
             if (type == macName(spec))
                 return new AndroidMac(this, type, spec, api->digest);
+            const QString algorithm = QLatin1String(spec.qca);
+            if (type == QStringLiteral("hkdf(%1)").arg(algorithm))
+                return new QcaPortable::HmacHkdfContext(this, algorithm, spec.size);
+            if (type == QStringLiteral("pbkdf2(%1)").arg(algorithm))
+                return new QcaPortable::HmacPbkdf2Context(this, algorithm, spec.size);
         }
         for (int size : {16, 24, 32})
             if (type == gcmName(size))

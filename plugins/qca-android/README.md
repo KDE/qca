@@ -11,7 +11,13 @@ precedence over JCA unless the application explicitly changes provider
 priorities or selects a provider by name.
 
 The initial capabilities are SecureRandom, MD5/SHA-1/SHA-2 digests,
-HMAC over cloneable native digests (RFC 2104), and AES-128/192/256-GCM.
+HMAC over cloneable native digests (RFC 2104), AES-128/192/256-GCM,
+HKDF over SHA-2, PBKDF2 over SHA-1/SHA-2, and portable Argon2id.
+HKDF and PBKDF2 use the private shared HMAC-based implementation; PBKDF2
+preserves arbitrary binary passwords without conversion to Java characters.
+PBKDF2 crosses JNI for each PRF evaluation; high iteration counts can be
+slower than dedicated native implementations. Argon2id reuses QCA's existing
+portable implementation. No OpenSSL dependency is added.
 Only algorithms whose native initialization and required cloning or
 encryption/decryption operations succeed are advertised. SHA-224 and
 AES-192 support may vary by device. MD5 and SHA-1 are legacy algorithms.
@@ -34,6 +40,6 @@ The VM and JCA implementation may retain internal copies or move objects;
 their memory is not covered by QCA's wiping or page-locking guarantees.
 This provider does not use Android Keystore or promise hardware-backed keys.
 
-TLS, DTLS, asymmetric keys, certificates, other cipher modes and KDFs
+TLS, DTLS, asymmetric keys, certificates and other cipher modes
 are not yet implemented. They are not advertised. Android API/device
 interoperability needs runtime verification, not merely cross-compilation.

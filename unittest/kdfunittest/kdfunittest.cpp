@@ -26,6 +26,7 @@
 #include <QTest>
 #include <QtCrypto>
 #include <limits>
+#include "../../plugins/portable/hmac_kdf.h"
 
 #ifdef QT_STATICPLUGIN
 #include "import_plugins.h"
@@ -55,6 +56,7 @@ private Q_SLOTS:
     void hkdfTests_data();
     void hkdfTests();
     void argon2idTests();
+    void portableHmacKdfs();
 
 private:
     QCA::Initializer *m_init;
@@ -714,6 +716,48 @@ void KDFUnitTest::argon2idTests()
         QCA::Argon2id kdf;
         QVERIFY(kdf.makeKey(password, salt, 32, 32, 2, 1).isEmpty());
     }
+}
+
+void KDFUnitTest::portableHmacKdfs()
+{
+    bool tested = false;
+    for (const auto &name : providersToTest) {
+        if (!QCA::isSupported("hmac(sha256)", name))
+            continue;
+        // Instantiate through the normal API first to initialize the provider.
+        QCA::MessageAuthenticationCode mac(QStringLiteral("hmac(sha256)"), QCA::SymmetricKey(QCA::SecureArray("key")), name);
+        auto *provider = mac.provider();
+        QVERIFY(provider);
+        QCOMPARE(provider->name(), name);
+        QcaPortable::HmacHkdfContext hkdf(provider, QStringLiteral("sha256"), 32);
+        QcaPortable::HmacPbkdf2Context pbkdf(provider, QStringLiteral("sha256"), 32);
+        const QCA::SecureArray ikm(22, 0x0b);
+        const QCA::InitializationVector salt(QByteArray::fromHex("000102030405060708090a0b0c"));
+        const QCA::InitializationVector info(QByteArray::fromHex("f0f1f2f3f4f5f6f7f8f9"));
+        QCOMPARE(hkdf.makeKey(ikm, salt, info, 42).toByteArray(),
+                 QByteArray::fromHex("3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"));
+        QCOMPARE(hkdf.makeKey(ikm, {}, {}, 42).toByteArray(),
+                 QByteArray::fromHex("8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8"));
+        QVERIFY(hkdf.makeKey(ikm, salt, info, 8161).isEmpty());
+        QVERIFY(hkdf.makeKey(ikm, salt, info, 0).isEmpty());
+        QCOMPARE(hkdf.makeKey(ikm, salt, info, 8160).size(), 8160);
+        const QCA::SecureArray password(QByteArray::fromHex("7061737300776f7264ff"));
+        const QCA::InitializationVector binarySalt(QByteArray::fromHex("7361006c7480"));
+        QCOMPARE(pbkdf.makeKey(password, binarySalt, 36, 2u).toByteArray(),
+                 QByteArray::fromHex("6f2248ac9aaf1667fdfdcc19a0d9dfbe99035618637562913a239e98bbbef28fb8b81f28"));
+        QCOMPARE(pbkdf.makeKey({}, {}, 32, 3u).toByteArray(),
+                 QByteArray::fromHex("b372796454d37ac042a195b62eeb7cfed38ddd92f757e2fee04210df03ac1d2e"));
+        QVERIFY(pbkdf.makeKey(password, binarySalt, 32, 0u).isEmpty());
+        QVERIFY(pbkdf.makeKey(password, binarySalt, 0, 1u).isEmpty());
+        QVERIFY(pbkdf.makeKey(password, binarySalt, unsigned(std::numeric_limits<int>::max()) + 1u, 1u).isEmpty());
+        unsigned iterations = 0;
+        const auto timed = pbkdf.makeKey(password, binarySalt, 36, 5, &iterations);
+        QVERIFY(iterations);
+        QCOMPARE(timed.toByteArray(), pbkdf.makeKey(password, binarySalt, 36, iterations).toByteArray());
+        tested = true;
+    }
+    if (!tested)
+        QSKIP("No SHA-256 HMAC provider");
 }
 
 QTEST_MAIN(KDFUnitTest)
