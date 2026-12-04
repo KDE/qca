@@ -14,157 +14,28 @@ runs:
     run: |
       set -euo pipefail
       sudo apt-get -o Acquire::http::Timeout=30 -o Acquire::Retries=2 -o APT::Update::Error-Mode=any update
-      sudo apt-get install -y binutils cmake file ninja-build qt6-base-dev libssl-dev libsasl2-dev dpkg-dev
+      sudo apt-get install -y build-essential debhelper cmake ninja-build qt6-base-dev libssl-dev libsasl2-dev ca-certificates pkgconf dpkg-dev
     shell: bash
-  - name: Build and install
+  - name: Build Debian packages
     env:
       PACKAGE_SOURCE_REF: ${{ inputs.source-ref }}
+      PACKAGING_PATH: ${{ github.action_path }}/../../../debian
+    shell: bash
     run: |
       set -euo pipefail
-      cmake -S . -B build -G Ninja \
-        -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr \
-        -DBUILD_WITH_QT6=ON -DBUILD_TESTS=OFF -DBUILD_TOOLS=ON \
-        -DBUILD_PLUGINS='ossl;cyrus-sasl'
-      version=$(cat build/qca-version.txt)
+      version=$(git describe --tags --abbrev=0 --match 'v[0-9]*')
+      version=${version#v}
       source_ref=${PACKAGE_SOURCE_REF:-${GITHUB_REF_NAME:-}}
       if [[ "$source_ref" == v3* && "$version" != "${source_ref#v}" ]]; then
         echo "::error::QCA version $version does not match release tag $source_ref"
         exit 1
       fi
-      cmake --build build --parallel 4
-      DESTDIR="$PWD/stage" cmake --install build
-      test -n "$(find stage -type f -name '*qca-ossl*.so*' -print -quit)"
-      test -n "$(find stage -type f -name '*qca-cyrus-sasl*.so*' -print -quit)"
-    shell: bash
-  - name: Build split deb packages
-    shell: bash
-    run: |
-      set -euo pipefail
-      version=$(cat build/qca-version.txt)
-      arch=$(dpkg --print-architecture)
-      mkdir -p debs debug-debs work/{runtime,dev,plugins,utils} debug-work/{runtime,plugins,utils}
-      while IFS= read -r -d '' f; do
-        rel=${f#stage/}
-        case "$rel" in
-          */qca3-qt6/crypto/*) dst=plugins ;;
-          usr/include/*|*/cmake/*|*/pkgconfig/*|*.so) dst=dev ;;
-          usr/bin/*|usr/share/man/*) dst=utils ;;
-          *) dst=runtime ;;
-        esac
-        mkdir -p "work/$dst/$(dirname "$rel")"
-        cp -a "$f" "work/$dst/$rel"
-      done < <(find stage \( -type f -o -type l \) -print0)
-      # Let dpkg derive versioned dependencies from symbols, including Qt's
-      # qt_version_tag. The private shlibs entry resolves our staged runtime.
-      mkdir -p dependency-scan/debian work/runtime/DEBIAN
-      printf 'Source: qca3\nMaintainer: QCA maintainers\n\nPackage: qca3-scan\nArchitecture: any\nDescription: dependency scan\n' > dependency-scan/debian/control
-      # libqca3-qt6.so.3 is the compatible 3.x ABI line, not a strict
-      # build-version dependency. The shlibs entry sets only the baseline for
-      # consumers of this SONAME. Consumers requiring bug fixes or symbols
-      # introduced after v3.0.0 must specify their own higher minimum (or
-      # use Debian symbols metadata for per-symbol minimum versions).
-      # Do not raise this floor just because QCA ships another patch release.
-      abi_floor=3.0.0
-      if ! dpkg --compare-versions "$version" ge "$abi_floor"; then
-        echo "::error::QCA $version predates declared ABI floor $abi_floor" >&2
-        exit 1
-      fi
-      printf 'libqca3-qt6 3 libqca3-qt6-3 (>= %s)\n' "$abi_floor" > work/runtime/DEBIAN/shlibs
-      grep -Fx "libqca3-qt6 3 libqca3-qt6-3 (>= $abi_floor)" work/runtime/DEBIAN/shlibs
-      printf 'activate-noawait ldconfig\n' > work/runtime/DEBIAN/triggers
-      runtime_lib=$(find "$PWD/stage" -type f -name 'libqca3-qt6.so.*' -print -quit)
-      test -n "$runtime_lib"
-      runtime_libdir=$(dirname "$runtime_lib")
-      elf_depends() {
-        local dir=$1 binary
-        local -a arguments=()
-        while IFS= read -r -d '' binary; do
-          if file "$binary" | grep -q ELF; then arguments+=("-e$binary"); fi
-        done < <(find "$PWD/$dir" -type f -print0)
-        if (( ${#arguments[@]} )); then
-          (cd dependency-scan && dpkg-shlibdeps -O -l"$runtime_libdir" \
-            -L../work/runtime/DEBIAN/shlibs "${arguments[@]}") | sed -n 's/^shlibs:Depends=//p'
-        fi
-      }
-      make_deb() {
-        dir=$1 pkg=$2 depends=$3 desc=$4
-        automatic=$(elf_depends "$dir")
-        if [[ -n "$automatic" ]]; then depends="${depends:+$depends, }$automatic"; fi
-        test -n "$depends"
-        mkdir -p "$dir/DEBIAN"
-        cat > "$dir/DEBIAN/control" <<CTRL
-      Package: $pkg
-      Version: $version
-      Architecture: $arch
-      Maintainer: QCA maintainers
-      Depends: $depends
-      Section: libs
-      Priority: optional
-      Description: $desc
-      CTRL
-        dpkg-deb --build --root-owner-group "$dir" "debs/${pkg}_${version}_${arch}.deb"
-      }
-      make_debug_deb() {
-        dir=$1 pkg=$2 depends=$3 desc=$4
-        mkdir -p "$dir/DEBIAN"
-        cat > "$dir/DEBIAN/control" <<CTRL
-      Package: $pkg
-      Version: $version
-      Architecture: $arch
-      Maintainer: QCA maintainers
-      Depends: $depends
-      Section: debug
-      Priority: optional
-      Description: $desc
-      CTRL
-        dpkg-deb --build --root-owner-group "$dir" "debug-debs/${pkg}_${version}_${arch}.deb"
-      }
-      extract_debug_symbols() {
-        dir=$1 debug_dir=$2
-        while IFS= read -r -d '' binary; do
-          if ! file "$binary" | grep -q 'ELF'; then
-            continue
-          fi
-          build_id=$(readelf -n "$binary" | awk '/Build ID:/ {print $3}')
-          if [[ -z "$build_id" ]]; then
-            echo "ELF binary has no build ID: $binary" >&2
-            exit 1
-          fi
-          debug="$debug_dir/usr/lib/debug/.build-id/${build_id:0:2}/${build_id:2}.debug"
-          mkdir -p "$(dirname "$debug")"
-          objcopy --only-keep-debug "$binary" "$debug"
-          strip --strip-unneeded "$binary"
-          test -s "$debug"
-          if readelf -S "$binary" | grep -q '\.debug_'; then
-            echo "Debug sections remain after stripping: $binary" >&2
-            exit 1
-          fi
-        done < <(find "$dir" -type f -print0)
-      }
-
-      extract_debug_symbols work/runtime debug-work/runtime
-      extract_debug_symbols work/plugins debug-work/plugins
-      extract_debug_symbols work/utils debug-work/utils
-      test -n "$(find debug-work -type f -name '*.debug' -print -quit)"
-
-      # Assert the dependency scanner emits a floor, never '=' to the
-      # currently built patch version, so compatible consumers can use it.
-      scan_depends=$(elf_depends work/plugins)
-      if [[ -n "$scan_depends" && "$scan_depends" == *"libqca3-qt6-3"* ]]; then
-        grep -Fx "libqca3-qt6 3 libqca3-qt6-3 (>= $abi_floor)" work/runtime/DEBIAN/shlibs
-        if [[ "$scan_depends" != *"libqca3-qt6-3 (>= $abi_floor)"* ]]; then
-          echo "::error::QCA runtime scan did not honor ABI floor: $scan_depends" >&2
-          exit 1
-        fi
-      fi
-      make_deb work/runtime libqca3-qt6-3 '' 'QCA3 Qt6 runtime library'
-      make_deb work/plugins libqca3-qt6-plugins '' 'QCA3 Qt6 crypto plugins'
-      make_deb work/dev libqca3-qt6-dev "libqca3-qt6-3 (= $version), qt6-base-dev (>= $(dpkg-query -W -f='${Version}' qt6-base-dev))" 'QCA3 Qt6 development files'
-      make_deb work/utils qca3-qt6-utils '' 'QCA3 Qt6 command line utilities'
-      make_debug_deb debug-work/runtime libqca3-qt6-3-dbgsym "libqca3-qt6-3 (= $version)" 'QCA3 Qt6 runtime debug symbols'
-      make_debug_deb debug-work/plugins libqca3-qt6-plugins-dbgsym "libqca3-qt6-plugins (= $version)" 'QCA3 Qt6 crypto plugins debug symbols'
-      make_debug_deb debug-work/utils qca3-qt6-utils-dbgsym "qca3-qt6-utils (= $version)" 'QCA3 Qt6 utilities debug symbols'
-      ls -l debs debug-debs
+      DEB_BUILD_OPTIONS=parallel=4 "$PACKAGING_PATH/build-deb" HEAD debs
+      mv debs/symbols debug-debs
+      test "$(find debs -name '*.deb' | wc -l)" -eq 4
+      test "$(find debug-debs -name '*.deb' | wc -l)" -eq 3
+      runtime=$(find debs -name 'libqca3-qt6-3_*.deb')
+      dpkg-deb -I "$runtime" shlibs | grep -Fx 'libqca3-qt6 3 libqca3-qt6-3 (>= 3.0.0)'
   - name: Install package smoke test
     run: sudo apt-get install -y ./debs/*.deb
     shell: bash

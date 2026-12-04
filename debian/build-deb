@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Build binary packages in an isolated tree without changing the checkout.
+set -euo pipefail
+if [[ $# -gt 2 ]]; then
+    echo "Usage: $0 [SOURCE_REF [OUTPUT_DIRECTORY]]" >&2
+    exit 2
+fi
+ref=${1:-HEAD}
+output=$(realpath -m "${2:-debs}")
+root=$(git rev-parse --show-toplevel)
+packaging=$(cd "$(dirname "$0")" && pwd)
+version=$(git -C "$root" describe --tags --abbrev=0 --match 'v[0-9]*' "$ref")
+version=${version#v}
+[[ "$version" =~ ^3\.[0-9]+\.[0-9]+$ ]]
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/source"
+git -C "$root" archive "$ref" -- . ':!debian' | tar -x -C "$work/source"
+cp -a "$packaging" "$work/source/debian"
+# Binary SDKs retain the upstream version; source uploads use quilt revisions.
+printf 'qca3 (%s) unstable; urgency=medium\n\n  * Build QCA3 SDK.\n\n -- QCA3 maintainers <rion4ik@gmail.com>  %s\n' "$version" "$(date -R)" > "$work/source/debian/changelog"
+printf '3.0 (native)\n' > "$work/source/debian/source/format"
+(cd "$work/source" && dpkg-buildpackage -b -us -uc)
+mkdir -p "$output" "$output/symbols"
+for package in "$work/"*.deb "$work/"*.ddeb; do
+    [[ -f "$package" ]] || continue
+    name=$(basename "$package")
+    if [[ "$name" == *-dbgsym_* ]]; then
+        cp "$package" "$output/symbols/${name%.ddeb}.deb"
+    else
+        cp "$package" "$output/"
+    fi
+done

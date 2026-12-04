@@ -1,0 +1,13 @@
+QCA3 is derived from KDE QCA (https://invent.kde.org/libraries/qca).
+Source: https://github.com/psi-im/qca
+
+The QCA library and the OpenSSL and Cyrus SASL providers are licensed
+under LGPL-2.1-or-later. Copyright notices and exceptions are retained in
+the corresponding source files. See the upstream COPYING files and
+/usr/share/common-licenses/LGPL-2.1 for the license text.
+
+The bundled Botan arithmetic code is covered by the BSD-2-Clause license
+(src/botan3/upstream/LICENSE). The bundled Argon2 reference implementation
+is dual licensed under CC0-1.0 or Apache-2.0
+(plugins/portable/argon2id/upstream/LICENSE). Their original license texts
+are distributed with the binary packages.

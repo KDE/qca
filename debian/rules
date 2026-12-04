@@ -1,0 +1,25 @@
+#!/usr/bin/make -f
+include /usr/share/dpkg/pkg-info.mk
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+QCA_VERSION := $(firstword $(subst +, ,$(DEB_VERSION_UPSTREAM)))
+QT_VERSION := $(shell dpkg-query -W -f='$${Version}' qt6-base-dev)
+
+%:
+	dh $@ --buildsystem=cmake+ninja
+
+override_dh_auto_configure:
+	dh_auto_configure -- -DQCA_VERSION=$(QCA_VERSION) -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		-DCMAKE_INSTALL_PREFIX=/usr -DLIB_INSTALL_DIR=/usr/lib \
+		-DBUILD_WITH_QT6=ON -DBUILD_TESTS=OFF -DBUILD_TOOLS=ON \
+		-DBUILD_SHARED_LIBS=ON -DBUILD_PLUGINS='ossl;cyrus-sasl'
+
+# Unit tests run in the dedicated build-and-test workflow. The SDK build
+# deliberately disables BUILD_TESTS; the installed package is smoke-tested.
+override_dh_auto_test:
+
+override_dh_makeshlibs:
+	dh_makeshlibs -plibqca3-qt6-3 -V'libqca3-qt6-3 (>= 3.0.0)'
+
+override_dh_gencontrol:
+	dh_gencontrol -plibqca3-qt6-dev -- -Vqca:QtVersion='$(QT_VERSION)'
+	dh_gencontrol --remaining-packages

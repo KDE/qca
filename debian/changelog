@@ -1,0 +1,5 @@
+qca3 (3.4.1-1) UNRELEASED; urgency=medium
+
+  * Introduce debhelper packaging for QCA3 Qt6.
+
+ -- QCA3 maintainers <rion4ik@gmail.com>  Thu, 03 Dec 2026 12:00:00 +0000

@@ -1,0 +1,37 @@
+Source: qca3
+Section: libs
+Priority: optional
+Maintainer: QCA3 maintainers <rion4ik@gmail.com>
+Build-Depends: debhelper-compat (= 13), cmake (>= 3.19), ninja-build, qt6-base-dev, libssl-dev, libsasl2-dev, ca-certificates, pkgconf
+Standards-Version: 4.6.2
+Rules-Requires-Root: no
+Homepage: https://psi-im.github.io/qca/
+Vcs-Git: https://github.com/psi-im/qca.git
+Vcs-Browser: https://github.com/psi-im/qca
+
+Package: libqca3-qt6-3
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}, ca-certificates
+Description: QCA3 Qt6 runtime library
+ Qt Cryptographic Architecture provides a provider-based cryptography API.
+
+Package: libqca3-qt6-dev
+Section: libdevel
+Architecture: any
+Depends: libqca3-qt6-3 (= ${binary:Version}), qt6-base-dev (>= ${qca:QtVersion}), ${misc:Depends}
+Description: QCA3 Qt6 development files
+ Headers and build-system metadata for the Qt6 QCA3 library.
+
+Package: libqca3-qt6-plugins
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Recommends: libsasl2-modules
+Description: QCA3 Qt6 crypto plugins
+ OpenSSL and Cyrus SASL providers for QCA3.
+
+Package: qca3-qt6-utils
+Section: utils
+Architecture: any
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: QCA3 Qt6 command line utilities
+ Command line tools for the Qt6 QCA3 library.

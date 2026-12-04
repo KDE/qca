@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Create an isolated source package from a committed tree; never edit the checkout.
+set -euo pipefail
+if [[ $# != 4 ]]; then
+    echo "Usage: $0 SOURCE_REF DISTRIBUTION DEBIAN_REVISION OUTPUT_DIRECTORY" >&2
+    exit 2
+fi
+ref=$1
+distribution=$2
+revision=$3
+output=$(realpath -m "$4")
+root=$(git rev-parse --show-toplevel)
+packaging=$(cd "$(dirname "$0")" && pwd)
+version=$(git -C "$root" describe --exact-match --tags --match 'v[0-9]*' "$ref")
+version=${version#v}
+[[ "$version" =~ ^3\.[0-9]+\.[0-9]+$ ]]
+[[ "$distribution" =~ ^[a-z][a-z0-9-]*$ ]]
+[[ "$revision" =~ ^[0-9][a-zA-Z0-9.+~]*$ ]]
+mkdir -p "$output"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+archive="qca3_${version}.orig.tar.gz"
+git -C "$root" archive --format=tar --prefix="qca3-$version/" "$ref" -- . ':!debian' | gzip -n > "$work/$archive"
+tar -xzf "$work/$archive" -C "$work"
+cd "$work/qca3-$version"
+cp -a "$packaging" debian
+cat > debian/changelog <<EOF
+qca3 ($version-$revision) $distribution; urgency=medium
+
+  * Package QCA3 $version.
+
+ -- QCA3 maintainers <rion4ik@gmail.com>  $(date -R)
+EOF
+dpkg-buildpackage -S -sa -us -uc -d
+cp "$work/$archive" "$work/"*.dsc "$work/"*.debian.tar.* "$work/"*_source.changes "$work/"*_source.buildinfo "$output/"
