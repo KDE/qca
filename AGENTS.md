@@ -58,3 +58,9 @@ contracts, assumptions and limits.
 - Keep cryptographic processing bounded and linear where applicable. Avoid
   repeated whole-message copies and unnecessary retention of sensitive data.
 - Do not expand a documentation cleanup into new cryptographic functionality.
+
+## Releases
+
+- After explicit release authorization, verify master CI and the locked release dependencies. Create `release/<tag>` (for example `release/v3.4.2`) at the reviewed current master SHA; do not ask the maintainer to create a tag manually when branch creation is available.
+- The branch create event runs `.github/workflows/release.yml`. QCA package version detection requires a Git tag, so the workflow creates an immutable tag at the verified SHA before dispatching the package matrix. A release is published only after the complete tagged matrix and archives pass validation.
+- Never move an existing tag or retarget a release branch. Diagnose failures and retry the existing workflow; manual dispatch and tag-push release entry points remain supported. Verify the published assets before reporting success.

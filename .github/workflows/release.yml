@@ -1,6 +1,7 @@
 name: QCA3 release
 
 on:
+  create:
   workflow_dispatch:
     inputs:
       tag:
@@ -14,12 +15,14 @@ permissions:
   actions: write
   contents: write
 
-concurrency:
-  group: qca3-release-${{ github.ref }}
-  cancel-in-progress: false
-
 jobs:
   release:
+    if: >-
+      github.event_name != 'create' ||
+      (github.event.ref_type == 'branch' && startsWith(github.event.ref, 'release/'))
+    concurrency:
+      group: qca3-release
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
@@ -37,7 +40,20 @@ jobs:
           git fetch --force origin master:refs/remotes/origin/master
           git fetch --force --tags
 
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == create ]]; then
+            tag="${GITHUB_REF_NAME#release/}"
+            [[ "$tag" =~ ^v3\.[0-9]+\.[0-9]+$ ]]
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            test "$(git rev-parse refs/remotes/origin/master)" = "$GITHUB_SHA"
+            test "$(git ls-remote origin "$GITHUB_REF" | cut -f1)" = "$GITHUB_SHA"
+            if git show-ref --verify --quiet "refs/tags/$tag"; then
+              test "$(git rev-list -n1 "$tag")" = "$GITHUB_SHA"
+            else
+              # QCA packages derive their version from the Git tag.
+              git tag "$tag" "$GITHUB_SHA"
+              git push origin "refs/tags/$tag"
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
             tag="$GITHUB_REF_NAME"
           elif [[ -n "${INPUT_TAG:-}" ]]; then
             tag="$INPUT_TAG"
@@ -119,19 +135,19 @@ jobs:
 
           load_runs() {
             gh run list --repo "$GITHUB_REPOSITORY" --workflow packages.yml --limit 100 \
-              --json databaseId,headSha,status,conclusion,createdAt > "$RUNNER_TEMP/package-runs.json"
+              --json databaseId,headSha,headBranch,status,conclusion,createdAt > "$RUNNER_TEMP/package-runs.json"
           }
 
           latest_successful_run() {
-            jq -r --arg sha "$TAG_SHA" '
-              [.[] | select(.headSha == $sha and .status == "completed" and .conclusion == "success")]
+            jq -r --arg sha "$TAG_SHA" --arg tag "$TAG" '
+              [.[] | select(.headSha == $sha and .headBranch == $tag and .status == "completed" and .conclusion == "success")]
               | sort_by(.createdAt) | last | .databaseId // empty
             ' "$RUNNER_TEMP/package-runs.json"
           }
 
           latest_active_run() {
-            jq -r --arg sha "$TAG_SHA" '
-              [.[] | select(.headSha == $sha and .status != "completed")]
+            jq -r --arg sha "$TAG_SHA" --arg tag "$TAG" '
+              [.[] | select(.headSha == $sha and .headBranch == $tag and .status != "completed")]
               | sort_by(.createdAt) | last | .databaseId // empty
             ' "$RUNNER_TEMP/package-runs.json"
           }
@@ -178,8 +194,8 @@ jobs:
             for _ in {1..24}; do
               sleep 5
               load_runs
-              run_id=$(jq -r --arg sha "$TAG_SHA" --argjson baseline "$baseline" '
-                [.[] | select(.headSha == $sha and .databaseId > $baseline)]
+              run_id=$(jq -r --arg sha "$TAG_SHA" --arg tag "$TAG" --argjson baseline "$baseline" '
+                [.[] | select(.headSha == $sha and .headBranch == $tag and .databaseId > $baseline)]
                 | sort_by(.databaseId) | last | .databaseId // empty
               ' "$RUNNER_TEMP/package-runs.json")
               [[ -n "$run_id" ]] && break
