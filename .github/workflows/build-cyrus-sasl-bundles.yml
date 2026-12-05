@@ -39,6 +39,8 @@ jobs:
       has_missing: ${{ steps.inspect.outputs.has_missing }}
     steps:
       - uses: actions/checkout@v5
+      - id: dependency_lock
+        uses: ./.github/actions/load-dependency-lock
       - id: vars
         shell: bash
         run: echo "tag=deps-cyrus-sasl-${CYRUS_VERSION}-${CYRUS_REVISION}" >> "$GITHUB_OUTPUT"
@@ -48,17 +50,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.vars.outputs.tag }}
+          WINDOWS_TAG: ${{ steps.dependency_lock.outputs.cyrus_windows_tag }}
           INCLUDE_ANDROID_X86: ${{ inputs.include_android_x86 }}
           INCLUDE_MACOS_ARM64: ${{ inputs.include_macos_arm64 }}
         run: |
           set -euo pipefail
-          status=$(bash .github/scripts/cyrus-bundle-status.sh "$TAG" "$INCLUDE_ANDROID_X86" "$INCLUDE_MACOS_ARM64")
+          status=$(bash .github/scripts/cyrus-bundle-status.sh "$TAG" "$INCLUDE_ANDROID_X86" "$INCLUDE_MACOS_ARM64" "$WINDOWS_TAG")
           echo "$status"
           echo "has_missing=$(jq -r '.missing | length > 0' <<< "$status")" >> "$GITHUB_OUTPUT"
           echo "missing=$(jq -c '.missing' <<< "$status")" >> "$GITHUB_OUTPUT"
-          if jq -e '.release_exists | not' <<< "$status" >/dev/null; then
-            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "Static Cyrus SASL dependency bundles for QCA3." --prerelease
-          fi
+          while IFS= read -r missing_tag; do
+            gh release create "$missing_tag" --repo "$GITHUB_REPOSITORY" --title "$missing_tag" --notes "Static Cyrus SASL dependency bundles for QCA3." --prerelease
+          done < <(jq -r '.missing_releases[]' <<< "$status")
       - id: matrix
         shell: bash
         env:
@@ -92,16 +95,36 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
-      - name: Compute asset name
+      - id: dependency_lock
+        if: matrix.kind == 'windows'
+        uses: ./.github/actions/load-dependency-lock
+      - name: Select dependency release and source
         id: asset
         shell: bash
-        run: echo "name=cyrus-sasl-${CYRUS_VERSION}-${CYRUS_REVISION}-${{ matrix.platform }}.tar.gz" >> "$GITHUB_OUTPUT"
+        env:
+          TAG: ${{ needs.prepare.outputs.tag }}
+          PLATFORM: ${{ matrix.platform }}
+          WINDOWS_TAG: ${{ steps.dependency_lock.outputs.cyrus_windows_tag }}
+          WINDOWS_VERSION: ${{ steps.dependency_lock.outputs.cyrus_windows_version }}
+          WINDOWS_REVISION: ${{ steps.dependency_lock.outputs.cyrus_windows_revision }}
+          WINDOWS_REPOSITORY: ${{ steps.dependency_lock.outputs.cyrus_windows_repository }}
+          WINDOWS_COMMIT: ${{ steps.dependency_lock.outputs.cyrus_windows_commit }}
+        run: |
+          set -euo pipefail
+          if [[ "$PLATFORM" == windows-x64 ]]; then
+            TAG="$WINDOWS_TAG"
+            {
+              printf 'CYRUS_VERSION=%s\nCYRUS_REVISION=%s\n' "$WINDOWS_VERSION" "$WINDOWS_REVISION"
+              printf 'CYRUS_REPOSITORY=%s\nCYRUS_COMMIT=%s\n' "$WINDOWS_REPOSITORY" "$WINDOWS_COMMIT"
+            } >> "$GITHUB_ENV"
+          fi
+          printf 'tag=%s\nname=%s-%s.tar.gz\n' "$TAG" "${TAG#deps-}" "$PLATFORM" >> "$GITHUB_OUTPUT"
       - name: Check existing release asset
         id: existing
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.prepare.outputs.tag }}
+          TAG: ${{ steps.asset.outputs.tag }}
           ASSET: ${{ steps.asset.outputs.name }}
         run: |
           set -euo pipefail
@@ -126,7 +149,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y autoconf automake libtool make perl patch
 
-      - name: Prepare pinned Cyrus SASL fork
+      - name: Prepare pinned Cyrus SASL source
         if: steps.existing.outputs.skip != 'true'
         shell: bash
         run: |
@@ -299,6 +322,6 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.prepare.outputs.tag }}
+          TAG: ${{ steps.asset.outputs.tag }}
           ASSET: ${{ steps.asset.outputs.name }}
         run: gh release upload "$TAG" "$ASSET" --repo '${{ github.repository }}'

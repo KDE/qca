@@ -17,20 +17,17 @@ static dependency bundles described below.
 `.github/workflows/deps-cyrus-sasl.yml` is both a reusable and manually triggered dependency
 build. It creates the prerelease tag
 `deps-cyrus-sasl-${CYRUS_VERSION}-${CYRUS_REVISION}` and publishes one static
-bundle per non-Linux target as release assets.
+bundle per non-Linux target as release assets. The Windows source repository,
+commit and bundle revision come from `cyrus_sasl_windows` in
+`dependencies.lock.json`. Its assets use the release tag for that revision.
 
 The bundle contains a static Cyrus SASL with only the mechanisms QCA needs:
 
 - PLAIN
 - SCRAM
-- DIGEST-MD5
 
-The dependency recipe starts from the official Cyrus SASL 2.1.28 release and
-applies Gentoo's `cyrus-sasl-2.1.28-r4-patches` patchset. Both the upstream
-source tarball and Gentoo patch archive are verified against the SHA512 values
-from Gentoo's `dev-libs/cyrus-sasl/Manifest`. Source preparation mirrors the
-relevant Gentoo `src_prepare` steps (`sasldir`, `AC_CONFIG_MACRO_DIRS`,
-`autoreconf`).
+Source preparation fetches the exact commit selected for each bundle.
+The macOS and Android recipe regenerates the Autotools files with `autoreconf`.
 
 On macOS and Android the upstream autotools static-plugin support is used with
 `-std=gnu17` and `-fPIC`; the build also follows Gentoo's compatibility choices
@@ -43,10 +40,9 @@ otherwise append the static mechanisms to a throw-away top-level archive rather
 than `lib/.libs/libsasl2.a`. The build checks all six required client/server
 mechanism entry points before installation.
 
-OpenSSL is intentionally *not* part of the static Cyrus bundle. The selected
-SASL mechanisms keep their OpenSSL references unresolved until the final
-`qca-cyrus-sasl` link. Windows uses the dynamic vcpkg OpenSSL triplet, macOS
-uses Homebrew's shared OpenSSL, and the Android dependency build uses a private
+On macOS and Android the static Cyrus bundle leaves OpenSSL references
+for the final `qca-cyrus-sasl` link. macOS uses Homebrew's shared OpenSSL,
+and the Android dependency build uses a private
 shared OpenSSL sysroot with its static `libcrypto.a`/`libssl.a` archives removed
 before Cyrus is configured and verified. The shipped QCA Android build then
 links `OpenSSL::Crypto`/`OpenSSL::SSL` from KDAB `android_openssl` as shared
@@ -54,14 +50,13 @@ libraries.
 
 On Windows `packaging/cyrus-sasl/patch-windows-static.py` adds a real
 `libsasl2-static.lib` target to the upstream NMake build and explicitly compiles
-only `STATIC_PLAIN`, `STATIC_SCRAM` and `STATIC_DIGESTMD5`. It also removes the
-unused generated 64-bit `INT8`/`UINT8` aliases that collide with modern Windows
-SDK type names, after first verifying that Cyrus does not use those aliases.
+the PLAIN and SCRAM mechanisms with SASLprep. The bundle uses CNG for SCRAM.
 Upstream's `NO_STATIC_PLUGINS` define is intentionally retained so its Windows
 `config.h` does not implicitly enable unrelated mechanisms.
 
-Existing release assets are never overwritten. Bump `CYRUS_REVISION` whenever
-the dependency recipe changes.
+Existing release assets are immutable. Update `cyrus_sasl_windows.revision`
+when the Windows recipe or source changes. Other platforms use
+`CYRUS_REVISION`.
 
 Trusted CI/package runs call this workflow automatically. Existing assets are
 reused and only missing bundles are built. It can still be run manually when
@@ -89,14 +84,18 @@ dependency.
 ## Bootstrap order
 
 The static Cyrus SASL release is intentionally independent of normal QCA CI.
-After changing the Cyrus version, Gentoo patchset or bundle recipe, bump `CYRUS_REVISION`.
-Trusted `ci.yml`/`packages.yml` runs invoke the reusable dependency workflow first; it creates the release and builds missing assets before desktop/Android jobs start. Pull requests remain read-only and require the corresponding dependency assets to exist already.
+After changing the Cyrus source or bundle recipe, bump the revision for the affected bundles.
+Trusted `ci.yml` and `packages.yml` runs invoke the reusable dependency workflow
+before the desktop and Android jobs. Pull requests from forks require the
+corresponding dependency assets to exist already.
 
 
 ## Automatic dependency bootstrap
 
 `deps-cyrus-sasl.yml` is both manually runnable and a reusable workflow.
 `packages.yml` calls it before desktop/Android packaging. Existing release assets are reused; only missing assets are built and uploaded.
-The normal CI does the same on trusted `push`/manual runs. Pull-request runs intentionally perform a read-only availability check instead of granting release-write permissions to PR code.
+Normal CI also bootstraps missing assets on master pushes, manual runs and
+pull requests from the same repository. Pull requests from forks perform a
+read-only availability check.
 
-The dependency workflow is concurrency-serialized, so simultaneous CI/package runs cannot intentionally rebuild the same dependency set in parallel. Bump `CYRUS_REVISION` when the dependency recipe changes.
+The dependency workflow is concurrency-serialized so simultaneous CI and package runs reuse the same published bundles.

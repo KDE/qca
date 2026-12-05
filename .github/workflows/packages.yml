@@ -205,9 +205,9 @@ jobs:
         with:
           qt-version: ${{ steps.dependency_lock.outputs.qt_version }}
           platform: ${{ matrix.platform }}
-          cyrus-version: ${{ env.CYRUS_VERSION }}
-          cyrus-revision: ${{ env.CYRUS_REVISION }}
-          cyrus-tag: ${{ env.CYRUS_TAG }}
+          cyrus-version: ${{ matrix.platform == 'windows-x64' && needs.ensure_cyrus_bundles.outputs.windows_version || env.CYRUS_VERSION }}
+          cyrus-revision: ${{ matrix.platform == 'windows-x64' && needs.ensure_cyrus_bundles.outputs.windows_revision || env.CYRUS_REVISION }}
+          cyrus-tag: ${{ matrix.platform == 'windows-x64' && needs.ensure_cyrus_bundles.outputs.windows_tag || env.CYRUS_TAG }}
           install-prefix: ${{ github.workspace }}/sdk
           build-type: RelWithDebInfo
       - run: cmake --install build --config RelWithDebInfo

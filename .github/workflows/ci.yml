@@ -56,13 +56,16 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v5
+      - id: dependency_lock
+        uses: ./.github/actions/load-dependency-lock
       - name: Verify prebuilt Cyrus SASL dependency bundles
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          WINDOWS_TAG: ${{ steps.dependency_lock.outputs.cyrus_windows_tag }}
         run: |
           set -euo pipefail
-          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" false false)
+          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" false false "$WINDOWS_TAG")
           echo "$status"
           if ! jq -e '.release_exists and (.missing | length == 0)' <<< "$status" >/dev/null; then
             echo "::error::Required Cyrus SASL dependency bundles are missing. Run CI on a trusted branch to bootstrap them."
@@ -495,9 +498,9 @@ jobs:
         with:
           qt-version: ${{ steps.dependency_lock.outputs.qt_version }}
           platform: ${{ matrix.platform }}
-          cyrus-version: ${{ env.CYRUS_VERSION }}
-          cyrus-revision: ${{ env.CYRUS_REVISION }}
-          cyrus-tag: ${{ env.CYRUS_TAG }}
+          cyrus-version: ${{ matrix.platform == 'windows-x64' && steps.dependency_lock.outputs.cyrus_windows_version || env.CYRUS_VERSION }}
+          cyrus-revision: ${{ matrix.platform == 'windows-x64' && steps.dependency_lock.outputs.cyrus_windows_revision || env.CYRUS_REVISION }}
+          cyrus-tag: ${{ matrix.platform == 'windows-x64' && steps.dependency_lock.outputs.cyrus_windows_tag || env.CYRUS_TAG }}
           install-prefix: ${{ github.workspace }}/sdk
       - name: Verify required plugins were built
         shell: bash

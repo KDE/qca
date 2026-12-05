@@ -20,7 +20,7 @@ replace_once(
     'libsasl_res = libsasl.res\n'
     '\n'
     '!IF "$(STATIC_BUNDLE)" == "1"\n'
-    'static_plugin_objs = plain.obj scram.obj\n'
+    'static_plugin_objs = plain.obj scram.obj saslprep.obj\n'
     'libsasl_out = libsasl2-static.lib\n'
     'STATIC_PLUGIN_FLAGS = /D "STATIC_PLAIN" /D "STATIC_SCRAM" /D "HAVE_SHA512=1" /D "SASL_STATIC_ONLY"\n'
     '!ELSE\n'
@@ -74,10 +74,14 @@ replace_once(
 replace_once(
     libmk,
     '\tIF EXIST $@.manifest mt -manifest $@.manifest -outputresource:$@;2\n\n'
-    'plugin_common.c:',
+    'plugin_common.c: ..\\common\\plugin_common.c plugin_common.h\n'
+    '\txcopy /D /Y ..\\common\\plugin_common.c .\n\n'
+    'plugin_common.h: ..\\common\\plugin_common.h\n'
+    '\txcopy /D /Y ..\\common\\plugin_common.h .\n',
     '\tIF EXIST $@.manifest mt -manifest $@.manifest -outputresource:$@;2\n'
     '!ENDIF\n\n'
-    'plugin_common.c:'
+    'plugin_common.obj: ..\\common\\plugin_common.c ..\\common\\plugin_common.h ..\\common\\saslprep.h\n'
+    '\t$(CPP) $(CPP_PROJ) ..\\common\\plugin_common.c\n'
 )
 
 replace_once(
@@ -95,6 +99,9 @@ replace_once(
     '   $(CPP) @<<\n'
     '   $(CPP_PROJ) $<\n'
     '<<\n'
+    '\n'
+    'saslprep.obj: ..\\common\\saslprep.c ..\\common\\saslprep.h\n'
+    '\t$(CPP) $(CPP_PROJ) ..\\common\\saslprep.c\n'
 )
 
 # The Windows loader otherwise scans registry-configured directories even when

@@ -5,6 +5,12 @@
   "android_openssl": {
     "commit": "b71f1470962019bd89534a2919f5925f93bc5779"
   },
+  "cyrus_sasl_windows": {
+    "version": "2.1.28",
+    "revision": "r9",
+    "repository": "cyrusimap/cyrus-sasl",
+    "commit": "510df28128704bdf67fc178e4ca667f3aad6ef08"
+  },
   "botan_arithmetic": {
     "version": "3.14.1",
     "commit": "01af88c039fcfaedc418b1af4d6d3a139674e591"

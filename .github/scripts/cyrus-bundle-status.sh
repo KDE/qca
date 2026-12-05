@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Report the missing platforms for a dependency release without modifying it.
+# Report missing bundles and releases without modifying them.
 # An absent release is a cache miss; other API errors must fail the caller.
 set -euo pipefail
 
 tag=${1:?dependency release tag required}
 include_x86=${2:?include Android x86 (true or false)}
 include_macos_arm64=${3:-true}
+windows_tag=${4:-$tag}
 repo=${GITHUB_REPOSITORY:?repository required}
 case "$include_x86" in
     true|false) ;;
@@ -27,19 +28,36 @@ fi
 
 error_file=$(mktemp)
 trap 'rm -f "$error_file"' EXIT
-if release=$(gh api "repos/$repo/releases/tags/$tag" 2>"$error_file"); then
-    jq -e --arg tag "$tag" '.tag_name == $tag and (.assets | type == "array")' <<< "$release" >/dev/null
-elif grep -q '(HTTP 404)' "$error_file"; then
-    release=null
-else
-    cat "$error_file" >&2
-    exit 1
+read_release() {
+    local release_tag=$1 release
+    if release=$(gh api "repos/$repo/releases/tags/$release_tag" 2>"$error_file"); then
+        jq -ce --arg tag "$release_tag" 'select(.tag_name == $tag and (.assets | type == "array"))' <<< "$release"
+    elif grep -q '(HTTP 404)' "$error_file"; then
+        echo null
+    else
+        cat "$error_file" >&2
+        return 1
+    fi
+}
+
+release=$(read_release "$tag")
+windows_release=$release
+if [[ "$windows_tag" != "$tag" ]]; then
+    windows_release=$(read_release "$windows_tag")
 fi
 
-jq -c --arg prefix "${tag#deps-}-" --argjson platforms "$platforms" '
-    . as $release
-    | [(.assets // [])[] | select(.state == "uploaded" and .size > 0) | .name] as $uploaded
-    | {release_exists: ($release != null),
-       missing: [$platforms[] | . as $platform
-                 | select(($uploaded | index($prefix + $platform + ".tar.gz")) == null)]}
-' <<< "$release"
+jq -cn --arg tag "$tag" --arg windows_tag "$windows_tag" --argjson platforms "$platforms" \
+    --argjson release "$release" --argjson windows_release "$windows_release" '
+    def missing_bundle($release; $tag; $platform):
+        [($release.assets // [])[] | select(.state == "uploaded" and .size > 0) | .name]
+        | index(($tag | ltrimstr("deps-")) + "-" + $platform + ".tar.gz") == null;
+
+    {release_exists: (($release != null) and ($windows_release != null)),
+     missing_releases: ([($tag | select($release == null)),
+                         ($windows_tag | select($windows_release == null))] | unique),
+     missing: [$platforms[] as $platform
+               | select(if $platform == "windows-x64"
+                        then missing_bundle($windows_release; $windows_tag; $platform)
+                        else missing_bundle($release; $tag; $platform) end)
+               | $platform]}
+'

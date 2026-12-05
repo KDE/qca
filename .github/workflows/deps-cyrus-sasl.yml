@@ -2,6 +2,16 @@ name: Cyrus SASL dependency bundles
 
 on:
   workflow_call:
+    outputs:
+      windows_version:
+        description: Version of the Windows Cyrus SASL bundle
+        value: ${{ jobs.inspect.outputs.windows_version }}
+      windows_revision:
+        description: Revision of the Windows Cyrus SASL bundle
+        value: ${{ jobs.inspect.outputs.windows_revision }}
+      windows_tag:
+        description: Release tag of the Windows Cyrus SASL bundle
+        value: ${{ jobs.inspect.outputs.windows_tag }}
     inputs:
       include_android_x86:
         description: Build the legacy 32-bit Android x86 dependency bundle
@@ -39,18 +49,24 @@ jobs:
       contents: read
     outputs:
       ready: ${{ steps.inspect.outputs.ready }}
+      windows_version: ${{ steps.dependency_lock.outputs.cyrus_windows_version }}
+      windows_revision: ${{ steps.dependency_lock.outputs.cyrus_windows_revision }}
+      windows_tag: ${{ steps.dependency_lock.outputs.cyrus_windows_tag }}
     steps:
       - uses: actions/checkout@v5
+      - id: dependency_lock
+        uses: ./.github/actions/load-dependency-lock
       - name: Check published dependency bundles
         id: inspect
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          WINDOWS_TAG: ${{ steps.dependency_lock.outputs.cyrus_windows_tag }}
           INCLUDE_ANDROID_X86: ${{ inputs.include_android_x86 }}
           INCLUDE_MACOS_ARM64: ${{ inputs.include_macos_arm64 }}
         run: |
           set -euo pipefail
-          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" "$INCLUDE_ANDROID_X86" "$INCLUDE_MACOS_ARM64")
+          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" "$INCLUDE_ANDROID_X86" "$INCLUDE_MACOS_ARM64" "$WINDOWS_TAG")
           echo "$status"
           echo "ready=$(jq -r '.missing | length == 0' <<< "$status")" >> "$GITHUB_OUTPUT"
 
@@ -72,14 +88,17 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v5
+      - id: dependency_lock
+        uses: ./.github/actions/load-dependency-lock
       - name: Verify all requested bundles were published
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          WINDOWS_TAG: ${{ steps.dependency_lock.outputs.cyrus_windows_tag }}
           INCLUDE_ANDROID_X86: ${{ inputs.include_android_x86 }}
           INCLUDE_MACOS_ARM64: ${{ inputs.include_macos_arm64 }}
         run: |
           set -euo pipefail
-          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" "$INCLUDE_ANDROID_X86" "$INCLUDE_MACOS_ARM64")
+          status=$(bash .github/scripts/cyrus-bundle-status.sh "$CYRUS_TAG" "$INCLUDE_ANDROID_X86" "$INCLUDE_MACOS_ARM64" "$WINDOWS_TAG")
           echo "$status"
           jq -e '.release_exists and (.missing | length == 0)' <<< "$status"

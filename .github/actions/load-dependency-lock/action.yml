@@ -1,5 +1,5 @@
 name: Read QCA dependency lock
-description: Read and validate the pinned Qt6 SDK and Android OpenSSL versions from the checked-out source
+description: Read and validate the pinned SDK and crypto dependencies from the checked-out source
 
 outputs:
   qt_version:
@@ -9,6 +9,21 @@ outputs:
   android_openssl_commit:
     description: Exact KDAB android_openssl Git commit selected by dependencies.lock.json
     value: ${{ steps.lock.outputs.android_openssl_commit }}
+  cyrus_windows_version:
+    description: Cyrus SASL version for the Windows bundle
+    value: ${{ steps.lock.outputs.cyrus_windows_version }}
+  cyrus_windows_revision:
+    description: Cyrus SASL Windows bundle revision
+    value: ${{ steps.lock.outputs.cyrus_windows_revision }}
+  cyrus_windows_tag:
+    description: Release tag for the Windows Cyrus SASL bundle
+    value: ${{ steps.lock.outputs.cyrus_windows_tag }}
+  cyrus_windows_repository:
+    description: GitHub repository for the Windows Cyrus SASL source
+    value: ${{ steps.lock.outputs.cyrus_windows_repository }}
+  cyrus_windows_commit:
+    description: Exact Cyrus SASL Git commit for the Windows bundle
+    value: ${{ steps.lock.outputs.cyrus_windows_commit }}
 
 runs:
   using: composite
@@ -20,6 +35,10 @@ runs:
         set -euo pipefail
         qt_version="$(python cmake/modules/json_get.py dependencies.lock.json qt version)"
         openssl_commit="$(python cmake/modules/json_get.py dependencies.lock.json android_openssl commit)"
+        cyrus_version="$(python cmake/modules/json_get.py dependencies.lock.json cyrus_sasl_windows version)"
+        cyrus_revision="$(python cmake/modules/json_get.py dependencies.lock.json cyrus_sasl_windows revision)"
+        cyrus_repository="$(python cmake/modules/json_get.py dependencies.lock.json cyrus_sasl_windows repository)"
+        cyrus_commit="$(python cmake/modules/json_get.py dependencies.lock.json cyrus_sasl_windows commit)"
         if [[ ! "$qt_version" =~ ^6\.[0-9]+\.[0-9]+$ ]]; then
           echo "dependencies.lock.json: qt.version must be a Qt6 patch version (6.x.y)" >&2
           exit 1
@@ -28,4 +47,14 @@ runs:
           echo "dependencies.lock.json: android_openssl.commit must be a full lowercase Git SHA" >&2
           exit 1
         fi
-        printf 'qt_version=%s\nandroid_openssl_commit=%s\n' "$qt_version" "$openssl_commit" >> "$GITHUB_OUTPUT"
+        if [[ ! "$cyrus_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || ! "$cyrus_revision" =~ ^r[0-9]+$ ||
+              ! "$cyrus_repository" =~ ^[[:alnum:]_.-]+/[[:alnum:]_.-]+$ || ! "$cyrus_commit" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "dependencies.lock.json: invalid Windows Cyrus SASL source or bundle version" >&2
+          exit 1
+        fi
+        {
+          printf 'qt_version=%s\nandroid_openssl_commit=%s\n' "$qt_version" "$openssl_commit"
+          printf 'cyrus_windows_version=%s\ncyrus_windows_revision=%s\n' "$cyrus_version" "$cyrus_revision"
+          printf 'cyrus_windows_tag=deps-cyrus-sasl-%s-%s\n' "$cyrus_version" "$cyrus_revision"
+          printf 'cyrus_windows_repository=%s\ncyrus_windows_commit=%s\n' "$cyrus_repository" "$cyrus_commit"
+        } >> "$GITHUB_OUTPUT"
