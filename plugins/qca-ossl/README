@@ -42,8 +42,9 @@ redistributing the module.
 This configuration supports TLS 1.2 and 1.3, DTLS 1.2 and DTLS-SRTP, including
 explicit cipher-suite constraints and server-side certificate selection through
 TLS::hostNameReceived(). Use QCA::isSupported() to query individual operations.
-BoringSSL supplies its own key storage and entropy handling. Its native random
-generator terminates the process if the system cannot supply enough entropy.
+QCA::Random uses Linux getrandom() and returns an error if the kernel cannot
+supply random bytes. BoringSSL manages its internal key storage and entropy,
+including process termination on entropy failure in operations such as TLS.
 The BoringSSL build omits CMS secure messaging, DSA keys and DSA-signed
 certificate chains, as well as Blowfish, CAST5, RIPEMD-160, AES-CFB and AES-CCM.
 Encrypted PKCS#8 export supports PBES2 with Triple DES and HMAC-SHA1.

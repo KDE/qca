@@ -66,6 +66,7 @@
 
 #if defined(OPENSSL_IS_BORINGSSL)
 #include <openssl/hkdf.h>
+#include <sys/random.h>
 #elif !defined(LIBRESSL_VERSION_NUMBER)
 #include <openssl/kdf.h>
 #endif
@@ -2308,8 +2309,22 @@ public:
         if (size <= 0)
             return {};
         QCA::SecureArray buf(size);
+#ifdef OPENSSL_IS_BORINGSSL
+        // RAND_bytes aborts on entropy failure in BoringSSL. Use the Linux
+        // kernel CSPRNG directly so QCA's checked Random API can report failure.
+        auto  *position  = buf.data();
+        size_t remaining = size_t(size);
+        while (remaining != 0) {
+            const auto received = getrandom(position, remaining, GRND_NONBLOCK);
+            if (received <= 0)
+                return {};
+            position += received;
+            remaining -= size_t(received);
+        }
+#else
         if (RAND_bytes(reinterpret_cast<unsigned char *>(buf.data()), size) != 1)
             buf.clear();
+#endif
         return buf;
     }
 };
@@ -2341,6 +2356,7 @@ public:
 
     void init() override
     {
+#ifndef OPENSSL_IS_BORINGSSL
         // seed the RNG if it's not seeded yet
         if (RAND_status() == 0) {
             char buf[128];
@@ -2349,6 +2365,7 @@ public:
                 n = static_cast<char>(rg.bounded(256));
             RAND_seed(buf, 128);
         }
+#endif
 
         openssl_initted = true;
     }

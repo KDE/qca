@@ -27,6 +27,31 @@
 #include <QtCrypto>
 #include <qcaprovider.h>
 
+#ifdef QCA_TEST_BORINGSSL
+#include <QScopedValueRollback>
+
+#include <cerrno>
+#include <sys/random.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+
+static thread_local int randomReadsBeforeFailure = -1;
+
+extern "C" Q_DECL_EXPORT ssize_t getrandom(void *buffer, size_t length, unsigned int flags)
+{
+    // Affect only this test thread and requests made by the QCA provider.
+    if (randomReadsBeforeFailure >= 0 && flags == GRND_NONBLOCK) {
+        if (randomReadsBeforeFailure == 0) {
+            errno = EAGAIN;
+            return -1;
+        }
+        --randomReadsBeforeFailure;
+        length = qMin(length, size_t(8));
+    }
+    return syscall(SYS_getrandom, buffer, length, flags);
+}
+#endif
+
 #ifdef QT_STATICPLUGIN
 #include "import_plugins.h"
 #endif
@@ -40,6 +65,9 @@ private Q_SLOTS:
     void cleanupTestCase();
     void test1();
     void randomFailure();
+#ifdef QCA_TEST_BORINGSSL
+    void systemRandomFailure();
+#endif
     void weakKey_data();
     void weakKey();
 
@@ -184,6 +212,26 @@ void SymmetricKeyUnitTest::randomFailure()
     QVERIFY(QCA::SymmetricKey(16).isEmpty());
     QVERIFY(QCA::InitializationVector(16).isEmpty());
 }
+
+#ifdef QCA_TEST_BORINGSSL
+void SymmetricKeyUnitTest::systemRandomFailure()
+{
+    const QString provider = QStringLiteral("qca-ossl");
+    QVERIFY(QCA::isSupported("random", provider));
+    QCA::Random rng(provider);
+
+    for (const int readsBeforeFailure : {0, 1}) {
+        QScopedValueRollback<int> injectFailure(randomReadsBeforeFailure, readsBeforeFailure);
+        QCA::SecureArray          bytes(32, 'x');
+        QVERIFY(!rng.tryNextBytes(32, bytes));
+        QVERIFY(bytes.isEmpty());
+    }
+
+    QCA::SecureArray bytes;
+    QVERIFY(rng.tryNextBytes(32, bytes));
+    QCOMPARE(bytes.size(), 32);
+}
+#endif
 
 QTEST_MAIN(SymmetricKeyUnitTest)
 
