@@ -31,6 +31,7 @@
 #include <openssl/rsa.h>
 
 #include <limits>
+#include <memory>
 
 #if QT_VERSION < QT_VERSION_CHECK(6, 9, 0)
 #define TimeZoneUTC Qt::UTC
@@ -1512,78 +1513,88 @@ ConvertResult X509Item::fromPEM(const QString &s, X509Item::Type t)
     return ConvertGood;
 }
 
+namespace {
+
+bool appendCertificates(STACK_OF(X509) * destination, const QList<CertContext *> &certificates)
+{
+    for (const auto *certificate : certificates) {
+        const auto *native = qobject_cast<const MyCertContext *>(certificate);
+        X509Item    imported;
+        if (!native && (!certificate || imported.fromDER(certificate->toDER(), X509Item::TypeCert) != ConvertGood))
+            return false;
+
+        X509 *x509 = native ? native->item.cert : imported.cert;
+        if (!x509 || X509_up_ref(x509) != 1)
+            return false;
+        if (sk_X509_push(destination, x509) <= 0) {
+            X509_free(x509);
+            return false;
+        }
+    }
+    return true;
+}
+
+Validity verifyCertificate(const MyCertContext        &certificate,
+                           const QList<CertContext *> &trusted,
+                           const QList<CertContext *> &untrusted,
+                           const QList<CRLContext *>  &crls,
+                           UsageMode                   usage,
+                           bool                        orderedChain)
+{
+    const auto freeStack = [](STACK_OF(X509) * stack) { sk_X509_pop_free(stack, X509_free); };
+    const std::unique_ptr<STACK_OF(X509), decltype(freeStack)>            anchors(sk_X509_new_null(), freeStack);
+    const std::unique_ptr<STACK_OF(X509), decltype(freeStack)>            issuers(sk_X509_new_null(), freeStack);
+    const std::unique_ptr<X509_STORE, decltype(&X509_STORE_free)>         store(X509_STORE_new(), X509_STORE_free);
+    const std::unique_ptr<X509_STORE_CTX, decltype(&X509_STORE_CTX_free)> ctx(X509_STORE_CTX_new(),
+                                                                              X509_STORE_CTX_free);
+    if (!certificate.item.cert || !anchors || !issuers || !store || !ctx ||
+        !appendCertificates(anchors.get(), trusted) || !appendCertificates(issuers.get(), untrusted))
+        return ErrorValidityUnknown;
+
+    for (const auto *crl : crls) {
+        const auto *native = qobject_cast<const MyCRLContext *>(crl);
+        X509Item    imported;
+        if (!native && (!crl || imported.fromDER(crl->toDER(), X509Item::TypeCRL) != ConvertGood))
+            return ErrorValidityUnknown;
+        if (X509_STORE_add_crl(store.get(), native ? native->item.crl : imported.crl) != 1)
+            return ErrorValidityUnknown;
+    }
+
+    if (X509_STORE_CTX_init(ctx.get(), store.get(), certificate.item.cert, issuers.get()) != 1)
+        return ErrorValidityUnknown;
+    X509_STORE_CTX_set0_trusted_stack(ctx.get(), anchors.get());
+
+    const int verified = X509_verify_cert(ctx.get());
+    const int error    = X509_STORE_CTX_get_error(ctx.get());
+    if (verified != 1 || error != X509_V_OK)
+        return convert_verify_error(error);
+
+    if (orderedChain) {
+        const auto *chain = X509_STORE_CTX_get0_chain(ctx.get());
+        // The verifier may append a trusted root. All supplied certificates
+        // must appear in order before it.
+        const int issuerCount = sk_X509_num(issuers.get());
+        if (sk_X509_num(chain) <= issuerCount)
+            return ErrorValidityUnknown;
+        for (int i = 0; i < issuerCount; ++i) {
+            if (X509_cmp(sk_X509_value(chain, i + 1), sk_X509_value(issuers.get(), i)) != 0)
+                return ErrorValidityUnknown;
+        }
+    }
+
+    return usage_check(certificate, usage) ? ValidityGood : ErrorInvalidPurpose;
+}
+
+} // namespace
+
 Validity MyCertContext::validate(const QList<CertContext *> &trusted,
                                  const QList<CertContext *> &untrusted,
                                  const QList<CRLContext *>  &crls,
                                  UsageMode                   u,
                                  ValidateFlags               vf) const
 {
-    // TODO
     Q_UNUSED(vf);
-
-    STACK_OF(X509) *trusted_list   = sk_X509_new_null();
-    STACK_OF(X509) *untrusted_list = sk_X509_new_null();
-    QList<X509_CRL *> crl_list;
-
-    int n;
-    for (n = 0; n < trusted.count(); ++n) {
-        const MyCertContext *cc = static_cast<const MyCertContext *>(trusted[n]);
-        X509                *x  = cc->item.cert;
-        X509_up_ref(x);
-        sk_X509_push(trusted_list, x);
-    }
-    for (n = 0; n < untrusted.count(); ++n) {
-        const MyCertContext *cc = static_cast<const MyCertContext *>(untrusted[n]);
-        X509                *x  = cc->item.cert;
-        X509_up_ref(x);
-        sk_X509_push(untrusted_list, x);
-    }
-    for (n = 0; n < crls.count(); ++n) {
-        const MyCRLContext *cc = static_cast<const MyCRLContext *>(crls[n]);
-        X509_CRL           *x  = cc->item.crl;
-        X509_CRL_up_ref(x);
-        crl_list.append(x);
-    }
-
-    const MyCertContext *cc = this;
-    X509                *x  = cc->item.cert;
-
-    // verification happens through a store "context"
-    X509_STORE_CTX *ctx = X509_STORE_CTX_new();
-
-    // make a store of crls
-    X509_STORE *store = X509_STORE_new();
-    for (int n = 0; n < crl_list.count(); ++n)
-        X509_STORE_add_crl(store, crl_list[n]);
-
-    // the first initialization handles untrusted certs, crls, and target cert
-    X509_STORE_CTX_init(ctx, store, x, untrusted_list);
-
-    // this initializes the trusted certs
-    X509_STORE_CTX_set0_trusted_stack(ctx, trusted_list);
-
-    // verify!
-    int ret = X509_verify_cert(ctx);
-    int err = -1;
-    if (!ret)
-        err = X509_STORE_CTX_get_error(ctx);
-
-    // cleanup
-    X509_STORE_CTX_free(ctx);
-    X509_STORE_free(store);
-
-    sk_X509_pop_free(trusted_list, X509_free);
-    sk_X509_pop_free(untrusted_list, X509_free);
-    for (int n = 0; n < crl_list.count(); ++n)
-        X509_CRL_free(crl_list[n]);
-
-    if (!ret)
-        return convert_verify_error(err);
-
-    if (!usage_check(*cc, u))
-        return ErrorInvalidPurpose;
-
-    return ValidityGood;
+    return verifyCertificate(*this, trusted, untrusted, crls, u, false);
 }
 
 Validity MyCertContext::validate_chain(const QList<CertContext *> &chain,
@@ -1592,88 +1603,13 @@ Validity MyCertContext::validate_chain(const QList<CertContext *> &chain,
                                        UsageMode                   u,
                                        ValidateFlags               vf) const
 {
-    // TODO
     Q_UNUSED(vf);
-
-    STACK_OF(X509) *trusted_list   = sk_X509_new_null();
-    STACK_OF(X509) *untrusted_list = sk_X509_new_null();
-    QList<X509_CRL *> crl_list;
-
-    int n;
-    for (n = 0; n < trusted.count(); ++n) {
-        const MyCertContext *cc = static_cast<const MyCertContext *>(trusted[n]);
-        X509                *x  = cc->item.cert;
-        X509_up_ref(x);
-        sk_X509_push(trusted_list, x);
-    }
-    for (n = 1; n < chain.count(); ++n) {
-        const MyCertContext *cc = static_cast<const MyCertContext *>(chain[n]);
-        X509                *x  = cc->item.cert;
-        X509_up_ref(x);
-        sk_X509_push(untrusted_list, x);
-    }
-    for (n = 0; n < crls.count(); ++n) {
-        const MyCRLContext *cc = static_cast<const MyCRLContext *>(crls[n]);
-        X509_CRL           *x  = cc->item.crl;
-        X509_CRL_up_ref(x);
-        crl_list.append(x);
-    }
-
-    const MyCertContext *cc = static_cast<const MyCertContext *>(chain[0]);
-    X509                *x  = cc->item.cert;
-
-    // verification happens through a store "context"
-    X509_STORE_CTX *ctx = X509_STORE_CTX_new();
-
-    // make a store of crls
-    X509_STORE *store = X509_STORE_new();
-    for (int n = 0; n < crl_list.count(); ++n)
-        X509_STORE_add_crl(store, crl_list[n]);
-
-    // the first initialization handles untrusted certs, crls, and target cert
-    X509_STORE_CTX_init(ctx, store, x, untrusted_list);
-
-    // this initializes the trusted certs
-    X509_STORE_CTX_set0_trusted_stack(ctx, trusted_list);
-
-    // verify!
-    int ret = X509_verify_cert(ctx);
-    int err = -1;
-    if (!ret)
-        err = X509_STORE_CTX_get_error(ctx);
-
-    // grab the chain, which may not be fully populated
-    STACK_OF(X509) *xchain = X509_STORE_CTX_get0_chain(ctx);
-
-    // make sure the chain is what we expect.  the reason we need to do
-    //   this is because I don't think openssl cares about the order of
-    //   input.  that is, if there's a chain A<-B<-C, and we input A as
-    //   the base cert, with B and C as the issuers, we will get a
-    //   successful validation regardless of whether the issuer list is
-    //   in the order B,C or C,B.  we don't want an input chain of A,C,B
-    //   to be considered correct, so we must account for that here.
-    QList<const MyCertContext *> expected;
-    for (int n = 0; n < chain.count(); ++n)
-        expected += static_cast<const MyCertContext *>(chain[n]);
-    if (!xchain || !sameChain(xchain, expected))
-        err = ErrorValidityUnknown;
-
-    // cleanup
-    X509_STORE_CTX_free(ctx);
-    X509_STORE_free(store);
-
-    sk_X509_pop_free(trusted_list, X509_free);
-    sk_X509_pop_free(untrusted_list, X509_free);
-    for (int n = 0; n < crl_list.count(); ++n)
-        X509_CRL_free(crl_list[n]);
-
-    if (!ret)
-        return convert_verify_error(err);
-
-    if (!usage_check(*cc, u))
-        return ErrorInvalidPurpose;
-
-    return ValidityGood;
+    if (chain.isEmpty())
+        return ErrorValidityUnknown;
+    const auto *certificate = qobject_cast<const MyCertContext *>(chain.constFirst());
+    if (!certificate)
+        return ErrorValidityUnknown;
+    return verifyCertificate(*certificate, trusted, chain.mid(1), crls, u, true);
 }
 
 // ---------------------------------------------------------------------

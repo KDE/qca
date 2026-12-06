@@ -218,6 +218,25 @@ static EVP_PKEY *generateDsaKey(const DLGroup &domain)
         BN_cmp(g.get(), BN_value_one()) <= 0 || BN_cmp(q.get(), p.get()) >= 0 || BN_cmp(g.get(), p.get()) >= 0)
         return nullptr;
 
+#if defined(LIBRESSL_VERSION_NUMBER)
+    // LibreSSL does not expose OpenSSL's secure BIGNUM allocation and
+    // private random-range APIs. Delegate key generation to its native DSA.
+    std::unique_ptr<DSA, decltype(&DSA_free)> dsa(DSA_new(), DSA_free);
+    if (!dsa || DSA_set0_pqg(dsa.get(), p.get(), q.get(), g.get()) != 1)
+        return nullptr;
+    p.release();
+    q.release();
+    g.release();
+
+    if (DSA_generate_key(dsa.get()) != 1)
+        return nullptr;
+
+    std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> result(EVP_PKEY_new(), EVP_PKEY_free);
+    if (!result || EVP_PKEY_assign_DSA(result.get(), dsa.get()) != 1)
+        return nullptr;
+    dsa.release();
+    return result.release();
+#else
     BnClearPtr privateKey(BN_secure_new());
     BnPtr      publicKey(BN_new());
     BnCtxPtr   context(BN_CTX_secure_new());
@@ -235,6 +254,7 @@ static EVP_PKEY *generateDsaKey(const DLGroup &domain)
         return nullptr;
 
     return dsaFromBignums(p.get(), q.get(), g.get(), publicKey.get(), privateKey.get());
+#endif
 }
 } // namespace
 

@@ -341,9 +341,14 @@ SecureArray SecureFile::read()
         fd = ::open(encodedName.constData(), flags);
     } while (fd < 0 && errno == EINTR);
     if (fd < 0) {
-        d->setError(errno == ELOOP ? InvalidFile : OpenError,
-                    errno == ELOOP ? QStringLiteral("Secure file must not be a symbolic link")
-                                   : QStringLiteral("Unable to open secure file"));
+        bool symlinkError = errno == ELOOP;
+#if defined(Q_OS_FREEBSD) && defined(O_NOFOLLOW)
+        // FreeBSD reports EMLINK rather than ELOOP for O_NOFOLLOW.
+        symlinkError = symlinkError || errno == EMLINK;
+#endif
+        d->setError(symlinkError ? InvalidFile : OpenError,
+                    symlinkError ? QStringLiteral("Secure file must not be a symbolic link")
+                                 : QStringLiteral("Unable to open secure file"));
         return SecureArray();
     }
     setCloseOnExec(fd);

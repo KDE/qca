@@ -304,6 +304,16 @@ void DTLSSRTPUnitTest::cipherConstraints()
     modern.setCiphers({tls13}, {tls13});
     QVERIFY2(modern.run(), qPrintable(modern.errorString()));
     QCOMPARE(modern.clientCipher(), tls13);
+
+    DTLSSRTPPair modernMismatch(cert, key, provider, QCA::TLS::Stream);
+    modernMismatch.setCiphers({tls13}, {QStringLiteral("TLS_AES_256_GCM_SHA384")});
+    QVERIFY(!modernMismatch.run());
+    QVERIFY(!modernMismatch.errorString().contains(QStringLiteral("Timed out")));
+
+    DTLSSRTPPair mixed(cert, key, provider, QCA::TLS::Stream);
+    mixed.setCiphers({tls13, a}, {a});
+    QVERIFY2(mixed.run(), qPrintable(mixed.errorString()));
+    QCOMPARE(mixed.clientCipher(), a);
 }
 
 void DTLSSRTPUnitTest::repeatedCertificateAndHandshakeLifetime()
@@ -327,8 +337,8 @@ void DTLSSRTPUnitTest::repeatedCertificateAndHandshakeLifetime()
         options.setInfo(info);
         options.setSerialNumber(QCA::BigInteger(iteration + 1));
         options.setValidityPeriod(now, now.addDays(1));
-        options.setConstraints(
-            QCA::Constraints {QCA::DigitalSignature, QCA::KeyEncipherment, QCA::ClientAuth, QCA::ServerAuth});
+        options.setConstraints(QCA::Constraints {
+            QCA::DigitalSignature, QCA::KeyEncipherment, QCA::KeyCertificateSign, QCA::ClientAuth, QCA::ServerAuth});
         options.setAsCA();
 
         const QCA::Certificate certificate(options, key, provider);
@@ -336,6 +346,8 @@ void DTLSSRTPUnitTest::repeatedCertificateAndHandshakeLifetime()
 
         DTLSSRTPPair pair(certificate, key, provider, QCA::TLS::Datagram, true);
         QVERIFY2(pair.run(), qPrintable(pair.errorString()));
+        QCOMPARE(pair.client().peerIdentityResult(), QCA::TLS::Valid);
+        QCOMPARE(pair.server().peerIdentityResult(), QCA::TLS::Valid);
     }
 }
 

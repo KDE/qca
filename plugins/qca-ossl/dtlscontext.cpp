@@ -144,8 +144,9 @@ void OsslDTLSContext::update(const QByteArray &from_net, const QByteArray &from_
     // printf("update (from_net=%d, to_net=%d, from_app=%d, to_app=%d)\n", from_net.size(), result_to_net.size(),
     // from_app.size(), result_plain.size());
 
-    if (mode != Idle)
-        doResultsReady();
+    // A failed handshake resets the provider to Idle. The outstanding
+    // update still needs a completion, otherwise TLS waits indefinitely.
+    doResultsReady();
 }
 
 void OsslDTLSContext::setMTU(int size)

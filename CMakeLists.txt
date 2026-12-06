@@ -364,6 +364,13 @@ else()
       "/etc/ssl/ca-bundle.pem"
       "/usr/share/curl/curl-ca-bundle.crt"
     )
+    if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+      list(APPEND toTry "/usr/local/share/certs/ca-root-nss.crt" "/etc/ssl/cert.pem")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "OpenBSD")
+      list(APPEND toTry "/etc/ssl/cert.pem")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
+      list(APPEND toTry "/boot/system/data/ssl/CARootCertificates.pem")
+    endif()
     foreach(_current_try IN LISTS toTry)
       if(EXISTS "${_current_try}")
         set(qca_CERTSTORE "${_current_try}")

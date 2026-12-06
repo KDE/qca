@@ -239,7 +239,7 @@ Validity convert_verify_error(int err)
     case X509_V_ERR_ERROR_IN_CRL_NEXT_UPDATE_FIELD:
         rc = ErrorExpired;
         break;
-#ifndef LIBRESSL_VERSION_NUMBER
+#if defined(X509_V_ERR_EE_KEY_TOO_SMALL) && defined(X509_V_ERR_CA_KEY_TOO_SMALL) && defined(X509_V_ERR_CA_MD_TOO_WEAK)
     case X509_V_ERR_EE_KEY_TOO_SMALL:
     case X509_V_ERR_CA_KEY_TOO_SMALL:
     case X509_V_ERR_CA_MD_TOO_WEAK:

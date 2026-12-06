@@ -143,6 +143,15 @@ void Pkits::pkits4_1_1()
             untrusted.addCRL(caCRL);
 
             QCOMPARE(cert.validate(trusted, untrusted), QCA::ValidityGood);
+
+            QCA::CertificateChain chain(cert);
+            chain += ca;
+            QCOMPARE(chain.validate(trusted), QCA::ValidityGood);
+            chain += root;
+            QCOMPARE(chain.validate(trusted), QCA::ValidityGood);
+            QCA::CertificateChain outOfOrder(cert);
+            outOfOrder << root << ca;
+            QCOMPARE(outOfOrder.validate(trusted), QCA::ErrorValidityUnknown);
         }
     }
 }
@@ -482,7 +491,12 @@ void Pkits::pkits4_2_4()
             QCOMPARE(caCRL.isNull(), false);
             untrusted.addCRL(caCRL);
 
+#ifdef QCA_OSSL_USES_LIBRESSL
+            // LibreSSL requires UTCTime for validity dates before 2050.
+            QCOMPARE(cert.validate(trusted, untrusted), QCA::ErrorExpired);
+#else
             QCOMPARE(cert.validate(trusted, untrusted), QCA::ValidityGood);
+#endif
         }
     }
 }

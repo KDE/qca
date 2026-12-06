@@ -24,8 +24,14 @@
  */
 #include "filewatchunittest.h"
 
+#include <QFile>
 #include <QSignalSpy>
-#include <QTemporaryFile>
+#include <QTemporaryDir>
+#ifdef Q_OS_HAIKU
+#include <QDateTime>
+#include <QFileInfo>
+#include <QSaveFile>
+#endif
 
 #ifdef QT_STATICPLUGIN
 #include "import_plugins.h"
@@ -52,47 +58,82 @@ void FileWatchUnitTest::filewatchTest()
     QVERIFY(spy.isValid());
     QCOMPARE(spy.count(), 0);
 
-    QTemporaryFile *tempFile = new QTemporaryFile;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QFile file(directory.filePath(QStringLiteral("watched")));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.close();
 
-    QVERIFY(tempFile->open());
-
-    watcher.setFileName(tempFile->fileName());
-    QCOMPARE(watcher.fileName(), tempFile->fileName());
+    watcher.setFileName(file.fileName());
+    QCOMPARE(watcher.fileName(), file.fileName());
     QVERIFY(!spy.wait(2000));
     QCOMPARE(spy.count(), 0);
-    tempFile->close();
-    QVERIFY(!spy.wait(2000));
-    QCOMPARE(spy.count(), 0);
 
-    QVERIFY(tempFile->open());
-    tempFile->write("foo");
-    tempFile->flush();
-    QVERIFY(spy.wait(2000));
+    // Haiku can defer notifications until the writer closes the file.
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
+    QCOMPARE(file.write("foo"), qint64(3));
+    QVERIFY(file.flush());
+    file.close();
+    QVERIFY(spy.wait(5000));
     QCOMPARE(spy.count(), 1);
-
-    tempFile->close();
     QVERIFY(!spy.wait(2000));
     QCOMPARE(spy.count(), 1);
 
-    QVERIFY(tempFile->open());
-    tempFile->write("foo");
-    tempFile->flush();
-    QVERIFY(spy.wait(2000));
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
+    QCOMPARE(file.write("foo"), qint64(3));
+    QVERIFY(file.flush());
+    file.close();
+    QVERIFY(spy.wait(5000));
     QCOMPARE(spy.count(), 2);
 
-    tempFile->write("bar");
-    tempFile->flush();
-    QVERIFY(spy.wait(2000));
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
+    QCOMPARE(file.write("bar"), qint64(3));
+    QVERIFY(file.flush());
+    file.close();
+    QVERIFY(spy.wait(5000));
     QCOMPARE(spy.count(), 3);
-
-    tempFile->close();
     QVERIFY(!spy.wait(2000));
-
     QCOMPARE(spy.count(), 3);
 
-    delete tempFile;
-    QVERIFY(spy.wait(2000));
+    QVERIFY(file.remove());
+    QVERIFY(spy.wait(5000));
     QCOMPARE(spy.count(), 4);
 }
+
+#ifdef Q_OS_HAIKU
+void FileWatchUnitTest::replacementAtWatchedPath()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto     path = directory.filePath(QStringLiteral("watched"));
+    QCA::FileWatch watcher(path);
+    QSignalSpy     spy(&watcher, &QCA::FileWatch::changed);
+    QVERIFY(spy.isValid());
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QCOMPARE(file.write("one"), qint64(3));
+    QVERIFY(file.flush());
+    const auto timestamp = QDateTime::fromSecsSinceEpoch(1700000000);
+    QVERIFY(file.setFileTime(timestamp, QFileDevice::FileModificationTime));
+    file.close();
+    QCOMPARE(QFileInfo(path).lastModified(), timestamp);
+    QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 1, 5000);
+
+    QSaveFile replacement(path);
+    QVERIFY(replacement.open(QIODevice::WriteOnly));
+    QCOMPARE(replacement.write("two"), qint64(3));
+    QVERIFY(replacement.flush());
+    QVERIFY(replacement.setFileTime(timestamp, QFileDevice::FileModificationTime));
+    QVERIFY(replacement.commit());
+    QCOMPARE(QFileInfo(path).lastModified(), timestamp);
+    QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 2, 5000);
+
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Append));
+    QCOMPARE(file.write("three"), qint64(5));
+    file.close();
+    QTRY_COMPARE_WITH_TIMEOUT(spy.count(), 3, 5000);
+}
+#endif
 
 QTEST_MAIN(FileWatchUnitTest)

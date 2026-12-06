@@ -47,6 +47,7 @@
 #include <memory>
 #include <cstdint>
 
+#include <openssl/crypto.h>
 #include <openssl/err.h>
 #include <openssl/opensslv.h>
 #include <openssl/pem.h>
@@ -395,9 +396,11 @@ public:
             iterationCount > unsigned(std::numeric_limits<int>::max()))
             return SymmetricKey();
         SecureArray out(static_cast<int>(keyLength));
-        if (PKCS5_PBKDF2_HMAC(secret.constData(),
+        // Some providers interpret a null password as reusing an existing
+        // HMAC key, not as an empty password.
+        if (PKCS5_PBKDF2_HMAC(secret.isEmpty() ? "" : secret.constData(),
                               secret.size(),
-                              reinterpret_cast<const unsigned char *>(salt.constData()),
+                              reinterpret_cast<const unsigned char *>(salt.isEmpty() ? "" : salt.constData()),
                               salt.size(),
                               int(iterationCount),
                               m_algorithm,
@@ -2642,6 +2645,23 @@ public:
     }
 };
 
+namespace {
+
+Provider *createOsslProvider()
+{
+    // Shared-library symbol interposition can bind libcrypto calls to an
+    // incompatible library already loaded in the process. LibreSSL uses
+    // OpenSSL's otherwise unused 2.x version number for compatibility.
+    constexpr unsigned long majorVersionMask = 0xf0000000L;
+    if ((OpenSSL_version_num() & majorVersionMask) != (OPENSSL_VERSION_NUMBER & majorVersionMask)) {
+        qWarning("qca-ossl: runtime libcrypto ABI does not match the provider build");
+        return nullptr;
+    }
+    return new opensslProvider;
+}
+
+} // namespace
+
 class qca_ossl : public QObject, public QCAPlugin
 {
     Q_OBJECT
@@ -2652,7 +2672,7 @@ class qca_ossl : public QObject, public QCAPlugin
 public:
     Provider *createProvider() override
     {
-        return new opensslProvider;
+        return createOsslProvider();
     }
 };
 
@@ -2662,7 +2682,7 @@ public:
 // does not carry a second .qtmetadata section into the consumer.
 extern "C" Q_DECL_EXPORT QCA::Provider *qca_ossl_create_provider()
 {
-    return new opensslProvider;
+    return createOsslProvider();
 }
 
 #include "qca-ossl.moc"

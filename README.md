@@ -20,6 +20,35 @@ Current development (not yet in the v3.3.0 release): provider-independent Argon2
 
 DTLS-SRTP exports keying material; SRTP/SRTCP packet protection, ICE and SCTP are outside QCA's scope. The available operations depend on the provider, platform and version. Applications should query QCA capabilities at runtime and handle unsupported operations explicitly. See the [Windows provider audit](docs/wincrypto-audit.md) and [native DH limitations](plugins/qca-wincrypto/DH.md).
 
+## Platforms — one Qt crypto API, from desktop to mobile
+
+QCA3 brings a common C++ cryptographic API to a broad range of operating systems, with native cryptographic backends where available. Build from source or use the published packages and SDKs.
+
+| Platform | Architecture / Qt | Availability |
+| --- | --- | --- |
+| Linux | x86-64, Qt 5 / Qt 6 | Source builds and CI, including `qca-ossl` with LibreSSL 4.4 on Qt 6; selected Debian and Ubuntu packages |
+| Windows | x86-64, Qt 5 / Qt 6 | SDKs and CI; native CNG, Crypt32 and Schannel providers, including OpenSSL-free configurations |
+| macOS | Intel and Apple Silicon, Qt 6 | SDKs for both architectures; Intel CI |
+| Android | ARM64, x86 and x86-64, Qt 6 | SDKs; Android emulator testing and native platform cryptography |
+| FreeBSD 14.5 | x86-64, Qt 6 | Source builds and CTest in CI with OpenSSL |
+| OpenBSD 8.0 | x86-64, Qt 6 | Source builds and CTest in CI with base-system LibreSSL and packaged OpenSSL 3.5 |
+| Haiku R1 Beta 6 | x86-64, Qt 6 | Source builds and CTest in CI with OpenSSL |
+
+[Release downloads](https://github.com/psi-im/qca/releases) · [Build and test CI](https://github.com/psi-im/qca/actions/workflows/ci.yml) · [LibreSSL on Linux](https://github.com/psi-im/qca/actions/workflows/libressl.yml) · [BSD and Haiku portability CI](https://github.com/psi-im/qca/actions/workflows/portability.yml)
+
+The matrix describes tested or targeted configurations, not exclusive architecture or operating-system requirements. BSD and Haiku are currently source-build targets, not published SDKs. Provider availability and supported cryptographic operations vary by platform.
+
+With LibreSSL 4.4, `qca-ossl` supports client SNI and servers with a certificate
+configured before starting the handshake. Server-side certificate selection
+through `TLS::hostNameReceived()` requires a backend with a pausable ClientHello
+callback. TLS 1.3 cipher constraints require the backend's cipher-suite setter.
+Certificate validation follows LibreSSL's validity encoding rules, including
+the use of UTCTime for dates before 2050. Native DSA private key storage is
+managed and wiped by LibreSSL and is outside QCA's protected allocator.
+Use one SSL implementation per process when shared libraries expose
+unversioned symbols. The provider refuses to load if its libcrypto version
+query resolves to a different ABI family.
+
 ## QCA 3 vs QCA 2
 
 QCA3 deliberately uses a distinct ABI major and separate library, headers, tools, CMake packages, pkg-config files and plugin installation paths. QCA 2 and QCA 3 can be installed side by side. Rebuild applications and providers against the intended ABI; do not mix QCA2 and QCA3 provider binaries. Qt's major version is independent of QCA's major version.

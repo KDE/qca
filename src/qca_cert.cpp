@@ -1670,14 +1670,34 @@ Validity Certificate::validate(const CertificateCollection &trusted,
 {
     if (isNull())
         return ErrorValidityUnknown;
-    const QList<Certificate> issuers = trusted.certificates() + untrusted.certificates();
-    CertificateChain         chain;
-    chain += *this;
-    Validity result;
-    chain = chain.complete(issuers, &result);
-    if (result != ValidityGood)
-        return result;
-    return chain.validate(trusted, untrusted.crls(), u, vf);
+
+    QList<CertContext *> trustedContexts;
+    QList<CertContext *> untrustedContexts;
+    QList<CRLContext *>  crlContexts;
+    auto                 trustedCertificates   = trusted.certificates();
+    auto                 untrustedCertificates = untrusted.certificates();
+    auto                 crls                  = trusted.crls() + untrusted.crls();
+
+    for (auto &certificate : trustedCertificates) {
+        if (certificate.isNull())
+            return ErrorValidityUnknown;
+        trustedContexts += static_cast<CertContext *>(certificate.context());
+    }
+    for (auto &certificate : untrustedCertificates) {
+        if (certificate.isNull())
+            return ErrorValidityUnknown;
+        untrustedContexts += static_cast<CertContext *>(certificate.context());
+    }
+    for (auto &crl : crls) {
+        if (crl.isNull())
+            return ErrorValidityUnknown;
+        crlContexts += static_cast<CRLContext *>(crl.context());
+    }
+
+    // Let the verifier build and validate the path together so an invalid
+    // issuer candidate does not hide its signature or validity error.
+    return static_cast<const CertContext *>(context())->validate(
+        trustedContexts, untrustedContexts, crlContexts, u, vf);
 }
 
 QByteArray Certificate::fingerprint(const QString &hashType) const

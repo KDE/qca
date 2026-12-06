@@ -3,9 +3,19 @@ name: BigInteger arithmetic
 on:
   pull_request:
     paths:
-      - 'src/**'
-      - 'include/**'
-      - 'unittest/**'
+      - 'src/botan3/**'
+      - 'src/qca_bigint.cpp'
+      - 'src/qca_securememory*'
+      - 'src/qca_tools.cpp'
+      - 'src/CMakeLists.txt'
+      - 'include/QtCrypto/qca_bigint.h'
+      - 'include/QtCrypto/qca_tools.h'
+      - 'unittest/bigintunittest/**'
+      - 'unittest/bigintmodunittest/**'
+      - 'unittest/securearrayunittest/**'
+      - 'unittest/CMakeLists.txt'
+      - 'cmake/**'
+      - '.github/actions/load-dependency-lock/**'
       - 'CMakeLists.txt'
       - 'dependencies.lock.json'
       - '.github/workflows/arithmetic.yml'
@@ -142,65 +152,3 @@ jobs:
             export DYLD_LIBRARY_PATH="$PWD/build-arithmetic/lib:${DYLD_LIBRARY_PATH:-}"
           fi
           ctest --test-dir build-arithmetic -R '^(BigInteger|BigIntegerModularArithmetic|SecureArray)$' --output-on-failure --no-tests=error
-
-  android:
-    name: Arithmetic (Android ${{ matrix.abi }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - abi: arm64-v8a
-            qt_arch: android_arm64_v8a
-          - abi: x86_64
-            qt_arch: android_x86_64
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - id: qt
-        uses: ./.github/actions/load-dependency-lock
-      - id: ndk
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r27c
-      - uses: jurplel/install-qt-action@v4
-        with:
-          version: ${{ steps.qt.outputs.qt_version }}
-          target: android
-          arch: ${{ matrix.qt_arch }}
-          cache: true
-      - name: Build native provider with BigInteger
-        shell: bash
-        env:
-          ANDROID_NDK_ROOT: ${{ steps.ndk.outputs.ndk-path }}
-        run: |
-          set -euo pipefail
-          qt_cmake=$(find "$QT_ROOT_DIR" -type f -name qt-cmake -print -quit)
-          test -n "$qt_cmake"
-          "$qt_cmake" -S . -B build-arithmetic -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release -DANDROID_PLATFORM=android-28 \
-            -DBUILD_WITH_QT6=ON -DBUILD_SHARED_LIBS=OFF -DLOAD_SHARED_PLUGINS=OFF \
-            -DBUILD_PLUGINS=android -DBUILD_TESTS=OFF -DBUILD_TOOLS=OFF \
-            -DCMAKE_DISABLE_FIND_PACKAGE_OpenSSL=TRUE -DQCA_ANDROID_OPENSSL_FETCH=OFF \
-            -DQCA_ANDROID_NATIVE_TEST=ON
-          cmake --build build-arithmetic --target qca_android_native_smoke
-      - name: Package smoke test
-        if: matrix.abi == 'x86_64'
-        run: cmake --build build-arithmetic --target qca_android_native_smoke_make_apk
-      - name: Enable KVM
-        if: matrix.abi == 'x86_64'
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Exercise native provider and arithmetic
-        if: matrix.abi == 'x86_64'
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          disable-animations: true
-          script: bash unittest/androidnative/run-apk.sh build-arithmetic

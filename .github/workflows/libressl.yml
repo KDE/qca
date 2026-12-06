@@ -1,0 +1,85 @@
+name: LibreSSL on Linux
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'plugins/qca-ossl/**'
+      - 'plugins/portable/**'
+      - 'plugins/CMakeLists.txt'
+      - 'unittest/**'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - '.github/workflows/libressl.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  libressl:
+    name: Linux / Qt6 / LibreSSL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LIBRESSL_VERSION: '4.4.1'
+      LIBRESSL_SHA256: '290cdf1b53c086255dc302f118b98602a444e9ae6d11e9bfdd8c9b1b60aa3a22'
+      QT_QPA_PLATFORM: offscreen
+      QCA_TEST_REQUIRE_ARGON2ID_PROVIDER: qca-ossl
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ qt6-base-dev
+      - name: Build and install LibreSSL
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          archive="libressl-$LIBRESSL_VERSION.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://cdn.openbsd.org/pub/OpenBSD/LibreSSL/$archive" -o "$archive"
+          printf '%s  %s\n' "$LIBRESSL_SHA256" "$archive" | sha256sum --check
+          tar -xzf "$archive"
+          cmake -S "libressl-$LIBRESSL_VERSION" -B libressl-build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DLIBRESSL_TESTS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/libressl" -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build libressl-build --parallel 2
+          cmake --install libressl-build
+      - name: Build QCA and verify provider linkage
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/libressl"
+          grep -E '^#define[[:space:]]+LIBRESSL_VERSION_NUMBER' "$prefix/include/openssl/opensslv.h"
+          cmake -S . -B build-libressl -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_WITH_QT6=ON -DBUILD_SHARED_LIBS=ON \
+            -DBUILD_PLUGINS=ossl -DBUILD_OSSL_STATIC_PROVIDER=OFF -DBUILD_TESTS=ON \
+            -DOPENSSL_INCLUDE_DIR="$prefix/include" \
+            -DOPENSSL_SSL_LIBRARY="$prefix/lib/libssl.so" \
+            -DOPENSSL_CRYPTO_LIBRARY="$prefix/lib/libcrypto.so"
+          cmake --build build-libressl --parallel 2
+          plugin=$(find build-libressl -type f -name 'libqca-ossl.so' -print -quit)
+          test -n "$plugin"
+          ldd "$plugin" | tee build-libressl/ossl-ldd.txt
+          for library in ssl crypto; do
+            resolved=$(awk -v name="lib$library.so." 'index($1, name) == 1 { print $3 }' build-libressl/ossl-ldd.txt)
+            expected=$(realpath -e "$prefix/lib/lib$library.so")
+            test "$(realpath -e "$resolved")" = "$expected"
+          done
+      - name: Run the full CTest suite
+        run: ctest --test-dir build-libressl --output-on-failure --no-tests=error --timeout 180
+      - name: Reject an incompatible libcrypto already loaded by the process
+        run: |
+          set -euo pipefail
+          system_crypto=$(ldconfig -p | awk '$1 == "libcrypto.so.3" && !found { print $NF; found = 1 }')
+          test -f "$system_crypto"
+          export QCA_PLUGIN_PATH="$PWD/build-libressl/lib/qca3-qt6"
+          LD_PRELOAD="$system_crypto" build-libressl/bin/qcatool3-qt6 plugins 2>&1 | tee build-libressl/abi-check.txt
+          grep -F 'qca-ossl: runtime libcrypto ABI does not match the provider build' build-libressl/abi-check.txt
+          if grep -Fxq '  qca-ossl' build-libressl/abi-check.txt; then
+            exit 1
+          fi

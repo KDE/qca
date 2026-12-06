@@ -99,3 +99,28 @@ pull requests from the same repository. Pull requests from forks perform a
 read-only availability check.
 
 The dependency workflow is concurrency-serialized so simultaneous CI and package runs reuse the same published bundles.
+
+## Test workflow selection
+
+Build and test (`ci.yml`) remains the baseline Linux, Windows (Qt5 and Qt6,
+native-only CNG/SSPI shared and static), Intel macOS and Android check.
+Android native-only smoke tests include BigInteger checks; do not run a second
+copy from arithmetic.yml.
+
+Specialized workflows retain manual dispatch and run automatically on relevant
+changes: arithmetic.yml (core arithmetic, secure memory and build configuration),
+sanitizers.yml (shared core, Linux providers and tests), argon2id.yml (KDF and
+OpenSSL compatibility on Debian 13), and debian-packaging.yml (Debian recipes).
+Before a release, run the specialized workflows on the reviewed master SHA
+when there is no successful applicable run for that SHA. Keep the full release
+SDK and Debian package matrix unchanged.
+
+The LibreSSL workflow builds a checksum-pinned LibreSSL release on Linux, checks
+the provider's runtime linkage and runs CTest. Changes to relevant source and
+test files trigger it on pull requests. It can also run manually.
+
+FreeBSD 14.5, OpenBSD 8.0 and Haiku R1 Beta 6 use isolated QEMU guests on Ubuntu runners.
+The portability workflow runs manually (and when its own recipe changes), using
+system Qt6 and OpenSSL on FreeBSD/Haiku. OpenBSD runs separate jobs for
+base-system LibreSSL and packaged OpenSSL. These jobs check compilation,
+provider linkage and CTest. The workflow does not publish SDKs.

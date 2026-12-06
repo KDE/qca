@@ -1,0 +1,57 @@
+name: OpenSSL Argon2id compatibility
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'plugins/qca-ossl/**'
+      - 'plugins/portable/**'
+      - 'plugins/CMakeLists.txt'
+      - 'unittest/kdfunittest/**'
+      - 'unittest/CMakeLists.txt'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'dependencies.lock.json'
+      - '.github/workflows/argon2id.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'plugins/qca-ossl/**'
+      - 'plugins/portable/**'
+      - 'plugins/CMakeLists.txt'
+      - 'unittest/kdfunittest/**'
+      - 'unittest/CMakeLists.txt'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - 'dependencies.lock.json'
+      - '.github/workflows/argon2id.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-argon2id:
+    name: Argon2id with OpenSSL 3.5+
+    runs-on: ubuntu-24.04
+    container: debian:13
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y git ca-certificates cmake ninja-build g++ qt6-base-dev libssl-dev
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git describe --tags --match 'v*' --abbrev=0
+          cmake -S . -B build -G Ninja -DBUILD_WITH_QT6=ON -DBUILD_PLUGINS=ossl -DBUILD_TESTS=ON
+          cmake --build build --parallel 2
+      - name: Require Argon2id known-answer tests
+        env:
+          QCA_TEST_REQUIRE_ARGON2ID: '1'
+        run: ctest --test-dir build -R '^KeyDerivationFunction$' --output-on-failure --no-tests=error

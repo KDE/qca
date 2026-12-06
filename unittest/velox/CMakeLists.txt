@@ -1,5 +1,3 @@
-find_package(Qt${QT_MAJOR_VERSION} COMPONENTS Network REQUIRED)
-
 ENABLE_TESTING()
 
 set(veloxunittest_bin_SRCS veloxunittest.cpp)
@@ -7,7 +5,9 @@ set(veloxunittest_bin_SRCS veloxunittest.cpp)
 add_executable(veloxunittest ${veloxunittest_bin_SRCS})
 
 target_link_qca_test_libraries(veloxunittest)
-target_link_libraries(veloxunittest Qt${QT_MAJOR_VERSION}::Network)
+if(HAVE_OPENSSL_CLIENT_HELLO_CB)
+    target_compile_definitions(veloxunittest PRIVATE HAVE_OPENSSL_CLIENT_HELLO_CB)
+endif()
 
 set(VELOX_CERTIFICATES
     root.crt

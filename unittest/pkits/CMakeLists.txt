@@ -5,6 +5,9 @@ set(pkits_bin_SRCS pkits.cpp)
 add_executable(pkits ${pkits_bin_SRCS} )
 
 target_link_qca_test_libraries(pkits)
+if(WITH_ossl_PLUGIN_INTERNAL AND QCA_OSSL_USES_LIBRESSL)
+  target_compile_definitions(pkits PRIVATE QCA_OSSL_USES_LIBRESSL)
+endif()
 
 
 FOREACH( testFileName BadnotAfterDateCACert.crt RFC3280MandatoryAttributeTypesCACRL.crl BadnotAfterDateCACRL.crl

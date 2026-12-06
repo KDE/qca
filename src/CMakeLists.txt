@@ -83,6 +83,10 @@ if(WIN32)
   target_link_libraries(${QCA_LIB_NAME} PRIVATE crypt32 ws2_32)
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Haiku")
+  target_link_libraries(${QCA_LIB_NAME} PRIVATE be)
+endif()
+
 if(APPLE AND NOT IOS)
   set(COREFOUNDATION_LIBRARY "-framework CoreFoundation")
   set(COREFOUNDATION_LIBRARY_SECURITY "-framework Security")

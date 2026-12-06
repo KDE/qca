@@ -1,10 +1,8 @@
-This test verifies TLS Server Name Indication (SNI) without using the
-public network.
-
-The test starts a QCA-based TLS server on the IPv4 loopback interface and
-connects to it using several logical TLS host names.  The server selects a
-different certificate after QCA::TLS::hostNameReceived() for every host.
-The client verifies the selected certificate against the local test CA.
+This test forwards TLS records between a QCA client and server in memory.
+With a pausable ClientHello callback, it verifies that the server can select
+a certificate in QCA::TLS::hostNameReceived() for each host. All backends
+exercise the configured default certificate, client-side hostname
+verification against the test CA, and matching channel bindings.
 
 The certificates and private keys in certs/ are test fixtures only.  They
 are valid from 2020 through 2120 and must never be used outside the test

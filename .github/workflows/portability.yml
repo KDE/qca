@@ -1,0 +1,175 @@
+name: BSD and Haiku portability
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/portability.yml'
+      - '.github/scripts/test-portability.sh'
+      - 'src/support/dirwatch.cpp'
+      - 'src/CMakeLists.txt'
+      - 'unittest/filewatchunittest/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  freebsd:
+    name: FreeBSD 14.5 / Qt6
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Preserve source version for the VM
+        run: git describe --tags --abbrev=0 --match 'v[0-9]*' > .version
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .portability-ccache
+          key: qca-portability-ccache-v1-freebsd-14.5-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            qca-portability-ccache-v1-freebsd-14.5-x86_64-
+      - uses: vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # v1.6.0
+        with:
+          release: '14.5'
+          arch: x86_64
+          copyback: true
+          prepare: |
+            pkg install -y cmake ninja qt6-base pkgconf openssl git ca_root_nss ccache
+          run: |
+            status=0
+            sh .github/scripts/test-portability.sh || status=$?
+            # Copy back the compiler cache, not the entire build directory.
+            rm -rf build-portability
+            printf '%s\n' "$status" > .portability-result
+      - name: Save compiler cache
+        uses: actions/cache/save@v4
+        if: success() && hashFiles('.portability-result') != '' && hashFiles('.portability-ccache/ccache.conf') != ''
+        with:
+          path: .portability-ccache
+          key: qca-portability-ccache-v1-freebsd-14.5-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check VM build and test result
+        run: test "$(cat .portability-result)" = 0
+
+  haiku:
+    name: Haiku R1 Beta 6 / Qt6
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Preserve source version for the VM
+        run: git describe --tags --abbrev=0 --match 'v[0-9]*' > .version
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .portability-ccache
+          key: qca-portability-ccache-v1-haiku-r1beta6-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            qca-portability-ccache-v1-haiku-r1beta6-x86_64-
+      - uses: vmactions/haiku-vm@4d49d1f4d8c265fe5b27c41aa98b7153255d9d4c # v1.1.6
+        with:
+          release: r1beta6
+          arch: x86_64
+          copyback: true
+          prepare: |
+            pkgman install -y haiku_devel gcc cmake ninja pkgconfig qt6_base_devel openssl3_devel git ccache
+          run: |
+            status=0
+            sh .github/scripts/test-portability.sh || status=$?
+            # Copy back the compiler cache, not the entire build directory.
+            rm -rf build-portability
+            printf '%s\n' "$status" > .portability-result
+      - name: Save compiler cache
+        uses: actions/cache/save@v4
+        if: success() && hashFiles('.portability-result') != '' && hashFiles('.portability-ccache/ccache.conf') != ''
+        with:
+          path: .portability-ccache
+          key: qca-portability-ccache-v1-haiku-r1beta6-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check VM build and test result
+        run: test "$(cat .portability-result)" = 0
+
+  openbsd:
+    name: OpenBSD 8.0 / Qt6 / LibreSSL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Preserve source version for the VM
+        run: git describe --tags --abbrev=0 --match 'v[0-9]*' > .version
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .portability-ccache
+          key: qca-portability-ccache-v1-openbsd-8.0-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            qca-portability-ccache-v1-openbsd-8.0-x86_64-
+      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+        with:
+          release: '8.0'
+          arch: x86_64
+          copyback: true
+          prepare: |
+            pkg_add cmake ninja qt6-qtbase git ccache
+          run: |
+            status=0
+            sh .github/scripts/test-portability.sh || status=$?
+            # Copy back the compiler cache, not the entire build directory.
+            rm -rf build-portability
+            printf '%s\n' "$status" > .portability-result
+      - name: Save compiler cache
+        uses: actions/cache/save@v4
+        if: success() && hashFiles('.portability-result') != '' && hashFiles('.portability-ccache/ccache.conf') != ''
+        with:
+          path: .portability-ccache
+          key: qca-portability-ccache-v1-openbsd-8.0-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check VM build and test result
+        run: test "$(cat .portability-result)" = 0
+
+  openbsd-openssl:
+    name: OpenBSD 8.0 / Qt6 / OpenSSL 3.5
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Preserve source version for the VM
+        run: git describe --tags --abbrev=0 --match 'v[0-9]*' > .version
+      - name: Restore compiler cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .portability-ccache
+          key: qca-portability-ccache-v1-openbsd-openssl35-8.0-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            qca-portability-ccache-v1-openbsd-openssl35-8.0-x86_64-
+      - uses: vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3 # v1.4.9
+        with:
+          release: '8.0'
+          arch: x86_64
+          copyback: true
+          prepare: |
+            pkg_add cmake ninja qt6-qtbase git ccache openssl%3.5
+          run: |
+            status=0
+            sh .github/scripts/test-portability.sh openssl || status=$?
+            # Copy back the compiler cache, not the entire build directory.
+            rm -rf build-portability
+            printf '%s\n' "$status" > .portability-result
+      - name: Save compiler cache
+        uses: actions/cache/save@v4
+        if: success() && hashFiles('.portability-result') != '' && hashFiles('.portability-ccache/ccache.conf') != ''
+        with:
+          path: .portability-ccache
+          key: qca-portability-ccache-v1-openbsd-openssl35-8.0-x86_64-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check VM build and test result
+        run: test "$(cat .portability-result)" = 0

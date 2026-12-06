@@ -153,9 +153,15 @@ void TLSUnitTest::testCipherList()
         QVERIFY(cipherList.contains(QStringLiteral("TLS_RSA_WITH_AES_128_CBC_SHA")));
         QVERIFY(!cipherList.contains(QStringLiteral("TLS_AES_128_GCM_SHA256")));
         QVERIFY(!cipherList.contains(QStringLiteral("TLS_KRB5_WITH_IDEA_CBC_SHA")));
+        QVERIFY(!cipherList.contains(QStringLiteral("DHE-RSA-CAMELLIA128-SHA256")));
 
         cipherList = tls->supportedCipherSuites(QCA::TLS::TLS_v1_3);
         QVERIFY(cipherList.contains(QStringLiteral("TLS_AES_128_GCM_SHA256")));
+
+        cipherList = tls->supportedCipherSuites(QCA::TLS::DTLS_v1_2);
+        QVERIFY(cipherList.contains(QStringLiteral("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256")));
+        QVERIFY(!cipherList.contains(QStringLiteral("TLS_AES_128_GCM_SHA256")));
+        QVERIFY(tls->supportedCipherSuites(QCA::TLS::DTLS_v1_3).isEmpty());
 
         // openSUSE TW OpenSSL 1.1 does not have this
         // QVERIFY( cipherList.contains("TLS_DHE_DSS_WITH_AES_256_CBC_SHA") );

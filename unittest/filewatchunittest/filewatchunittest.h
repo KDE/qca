@@ -36,6 +36,9 @@ private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
     void filewatchTest();
+#ifdef Q_OS_HAIKU
+    void replacementAtWatchedPath();
+#endif
 
 private:
     QCA::Initializer *m_init;

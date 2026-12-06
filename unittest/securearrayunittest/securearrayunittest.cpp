@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <random>
@@ -704,6 +705,13 @@ int main(int argc, char **argv)
             const struct rlimit noCore {0, 0};
             (void)setrlimit(RLIMIT_CORE, &noCore);
 #endif
+            // Qt may route its default fatal output to the system log
+            // rather than the child's stderr (notably on Haiku).
+            qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &message) {
+                const auto utf8 = message.toUtf8();
+                std::fprintf(stderr, "%s\n", utf8.constData());
+                std::fflush(stderr);
+            });
             QCA::Initializer qca;
             if (argument == "--invalid-foreign" || argument == "--invalid-resize") {
                 char foreign = 0;
