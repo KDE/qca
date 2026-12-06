@@ -40,6 +40,8 @@ option(BUILD_TOOLS "Compile mozcerts and qcatool" ${_qca_build_tools_default})
 set(BUILD_PLUGINS "${_qca_build_plugins_default}" CACHE STRING
     "Plugins for building (also possible values: none, all and auto)")
 option(BUILD_OSSL_STATIC_PROVIDER "Build qca-ossl-provider for static QCA consumers" ON)
+set(QCA_BORINGSSL_ROOT "" CACHE PATH
+    "Use a private static BoringSSL installation for the Linux qca-ossl module")
 # BUILD_SHARED_LIBS is cmake variable. Need to change default value.
 option(BUILD_SHARED_LIBS "Build shared library" ON)
 option(DEVELOPER_MODE "Special developer mode" OFF)
@@ -439,6 +441,9 @@ set(QCA_CRYPTO_INSTALL_DIR "${QCA_PLUGINS_INSTALL_DIR}/crypto")
 
 add_subdirectory(src)
 add_subdirectory(plugins)
+if(QCA_BORINGSSL_ROOT AND NOT TARGET qca-ossl)
+  message(FATAL_ERROR "QCA_BORINGSSL_ROOT requires the qca-ossl plugin")
+endif()
 
 include(GenerateExportHeader)
 generate_export_header(${QCA_LIB_NAME} BASE_NAME qca)

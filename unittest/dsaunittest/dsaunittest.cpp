@@ -59,7 +59,8 @@ void DSAUnitTest::rawDsa()
     const QString provider = QStringLiteral("qca-ossl");
     if (!QCA::findProvider(provider))
         QSKIP("OpenSSL provider is not built");
-    QVERIFY(QCA::isSupported("dsa-raw", provider));
+    if (!QCA::isSupported("dsa-raw", provider))
+        QSKIP("Raw DSA is unavailable in this qca-ossl backend");
     QCA::KeyGenerator generator;
     const auto group = generator.createDLGroup(QCA::DSA_1024, provider);
     QVERIFY(!group.isNull());

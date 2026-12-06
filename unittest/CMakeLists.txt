@@ -59,9 +59,10 @@ if(WITH_wingss_PLUGIN_INTERNAL)
   add_subdirectory(wingss)
 endif()
 
-#Tests that require OpenSSL
-#Remove once we stop supporting openssl < 1.1.1i
-find_package(OpenSSL 1.1.1)
-if(OPENSSL_FOUND)
-  add_subdirectory(cms)
+# The CMS tests depend on OpenSSL's full PKCS#7 implementation.
+if(NOT QCA_BORINGSSL_ROOT)
+  find_package(OpenSSL 1.1.1)
+  if(OPENSSL_FOUND)
+    add_subdirectory(cms)
+  endif()
 endif()

@@ -10,6 +10,8 @@
 #include "keyutils.h"
 #include "utils.h"
 
+#include <openssl/opensslconf.h>
+
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
 #include <openssl/param_build.h>
 #endif
@@ -27,6 +29,9 @@ EVP_PKEY_CTX *newPkeyContext(EVP_PKEY *pkey)
 
 const EVP_MD *signatureDigestToEvp(QCA::SignatureDigest digest, bool legacyProviderAvailable)
 {
+#if !defined(HAVE_OPENSSL_MD2) && defined(OPENSSL_NO_RMD160)
+    Q_UNUSED(legacyProviderAvailable);
+#endif
     switch (digest) {
     case QCA::SignatureDigest::MD2:
 #ifdef HAVE_OPENSSL_MD2
@@ -37,7 +42,11 @@ const EVP_MD *signatureDigestToEvp(QCA::SignatureDigest digest, bool legacyProvi
     case QCA::SignatureDigest::MD5:
         return EVP_md5();
     case QCA::SignatureDigest::RIPEMD160:
+#ifndef OPENSSL_NO_RMD160
         return legacyProviderAvailable ? EVP_ripemd160() : nullptr;
+#else
+        return nullptr;
+#endif
     case QCA::SignatureDigest::SHA1:
         return EVP_sha1();
     case QCA::SignatureDigest::SHA224:
@@ -49,7 +58,11 @@ const EVP_MD *signatureDigestToEvp(QCA::SignatureDigest digest, bool legacyProvi
     case QCA::SignatureDigest::SHA512:
         return EVP_sha512();
     case QCA::SignatureDigest::SHA512_224:
+#ifndef OPENSSL_IS_BORINGSSL
         return EVP_sha512_224();
+#else
+        return nullptr;
+#endif
     case QCA::SignatureDigest::SHA512_256:
         return EVP_sha512_256();
     case QCA::SignatureDigest::SHA3_224:

@@ -1,0 +1,79 @@
+name: BoringSSL on Linux
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'plugins/qca-ossl/**'
+      - 'plugins/portable/**'
+      - 'plugins/CMakeLists.txt'
+      - 'unittest/**'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
+      - '.github/workflows/boringssl.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  boringssl:
+    name: Linux / Qt6 / BoringSSL
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BORINGSSL_COMMIT: '3dc4b63808921e914a3fb1fa61869abc3938781b'
+      QT_QPA_PLATFORM: offscreen
+      QCA_TEST_REQUIRE_ARGON2ID_PROVIDER: qca-ossl
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ qt6-base-dev libssl-dev
+      - name: Build and install the pinned BoringSSL
+        run: |
+          set -euo pipefail
+          source="$RUNNER_TEMP/boringssl-source"
+          build="$RUNNER_TEMP/boringssl-build"
+          git init "$source"
+          git -C "$source" fetch --depth 1 https://github.com/google/boringssl.git "$BORINGSSL_COMMIT"
+          git -C "$source" checkout --detach FETCH_HEAD
+          test "$(git -C "$source" rev-parse HEAD)" = "$BORINGSSL_COMMIT"
+          cmake -S "$source" -B "$build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DBUILD_TESTING=OFF \
+            -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/boringssl" -DCMAKE_INSTALL_LIBDIR=lib
+          cmake --build "$build" --target ssl crypto bssl --parallel 2
+          cmake --install "$build"
+      - name: Build QCA and verify private BoringSSL linkage
+        run: |
+          set -euo pipefail
+          cmake -S . -B build-boringssl -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_WITH_QT6=ON -DBUILD_SHARED_LIBS=ON \
+            -DBUILD_PLUGINS=ossl -DBUILD_TESTS=ON \
+            -DQCA_BORINGSSL_ROOT="$RUNNER_TEMP/boringssl"
+          cmake --build build-boringssl --parallel 2
+          plugin=$(find build-boringssl -type f -name 'libqca-ossl.so' -print -quit)
+          test -n "$plugin"
+          readelf -d "$plugin" > build-boringssl/ossl-dynamic.txt
+          if grep -E 'NEEDED.*lib(ssl|crypto)\.so' build-boringssl/ossl-dynamic.txt; then
+            exit 1
+          fi
+          nm --defined-only "$plugin" > build-boringssl/ossl-symbols.txt
+          for symbol in SSL_CTX_set1_tls13_ciphers RAND_bytes; do
+            grep -E " t ${symbol}$" build-boringssl/ossl-symbols.txt
+          done
+      - name: Run the full CTest suite
+        run: ctest --test-dir build-boringssl --output-on-failure --no-tests=error --timeout 180
+      - name: Exercise QCA TLS with OpenSSL already loaded
+        run: |
+          set -euo pipefail
+          system_ssl=$(ldconfig -p | awk '$1 == "libssl.so.3" && !found { print $NF; found = 1 }')
+          test -f "$system_ssl"
+          LD_PRELOAD="$system_ssl" ctest --test-dir build-boringssl --output-on-failure \
+            --no-tests=error --timeout 180 -R '^(TransportLayerSecurity|DTLSSRTP|ServerNameIndication)$'

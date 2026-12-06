@@ -66,7 +66,6 @@ public:
     QString               receivedHostName;
     QStringList           srtpProfiles;
     bool                  clientHelloSeen;
-    bool                  clientHelloRetryPending;
 
     Result  result_result;
     int     result_encoded;
@@ -89,6 +88,9 @@ public:
     static int ssl_verify_callback(int preverify_ok, X509_STORE_CTX *x509_ctx);
     static int ssl_error_callback(const char *message, size_t len, void *user_data);
     static int ssl_client_hello_callback(SSL *ssl, int *alert, void *user_data);
+#ifdef OPENSSL_IS_BORINGSSL
+    static ssl_select_cert_result_t ssl_select_certificate_callback(const SSL_CLIENT_HELLO *hello);
+#endif
     static int ssl_servername_callback(SSL *ssl, int *alert, void *user_data);
 
     QStringList                   supportedCipherSuites(const TLS::Version &version) const override;
@@ -130,6 +132,7 @@ public:
     bool           init();
     bool           applyCertificate();
     static QString clientHelloHostName(SSL *ssl);
+    bool           pauseForClientHello(SSL *ssl);
     void           getCert();
     int            doConnect();
     int            doAccept();

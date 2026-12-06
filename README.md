@@ -49,6 +49,10 @@ Use one SSL implementation per process when shared libraries expose
 unversioned symbols. The provider refuses to load if its libcrypto version
 query resolves to a different ABI family.
 
+On Linux, [qca-ossl can also be built with BoringSSL](plugins/qca-ossl/README)
+as an opt-in loadable module with private static linkage.
+[BoringSSL on Linux CI](https://github.com/psi-im/qca/actions/workflows/boringssl.yml)
+
 ## QCA 3 vs QCA 2
 
 QCA3 deliberately uses a distinct ABI major and separate library, headers, tools, CMake packages, pkg-config files and plugin installation paths. QCA 2 and QCA 3 can be installed side by side. Rebuild applications and providers against the intended ABI; do not mix QCA2 and QCA3 provider binaries. Qt's major version is independent of QCA's major version.

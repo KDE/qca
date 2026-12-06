@@ -75,7 +75,7 @@ void VeloxUnitTest::sni_data()
 {
     QTest::addColumn<QString>("identity");
     QTest::newRow("default") << QStringLiteral("default");
-#ifdef HAVE_OPENSSL_CLIENT_HELLO_CB
+#ifdef QCA_TEST_SERVER_SNI
     for (const char *identity : {"alice", "bob", "carol", "dave", "mallory", "ivan"})
         QTest::newRow(identity) << QString::fromLatin1(identity);
 #endif
@@ -136,7 +136,7 @@ void VeloxUnitTest::sni()
     QVERIFY(chain.primary().matchesHostName(hostName));
     QVERIFY(chain.primary() == expectedCertificate);
 
-#ifdef HAVE_OPENSSL_CLIENT_HELLO_CB
+#ifdef QCA_TEST_SERVER_SNI
     QCOMPARE(serverNameSpy.count(), 1);
     QCOMPARE(server.hostName(), hostName);
 #else

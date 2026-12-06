@@ -338,7 +338,12 @@ static QByteArray get_cert_issuer_key_id(const X509_EXTENSION *ex)
 // by Eric Young
 static QDateTime ASN1_UTCTIME_QDateTime(const ASN1_UTCTIME *asn1_tm)
 {
-#ifdef LIBRESSL_VERSION_NUMBER
+#if defined(OPENSSL_IS_BORINGSSL)
+    int64_t seconds;
+    if (!asn1_tm || ASN1_TIME_to_posix(asn1_tm, &seconds) != 1)
+        return {};
+    return QDateTime::fromSecsSinceEpoch(seconds, TimeZoneUTC);
+#elif defined(LIBRESSL_VERSION_NUMBER)
     auto d = QByteArray::fromRawData(reinterpret_cast<const char *>(asn1_tm->data), asn1_tm->length);
     if (d.size() < 10)
         return QDateTime();
@@ -418,11 +423,17 @@ static QDateTime ASN1_UTCTIME_QDateTime(const ASN1_UTCTIME *asn1_tm)
 
 static X509_EXTENSION *new_subject_key_id(X509 *cert)
 {
-    X509V3_CTX ctx;
-    X509V3_set_ctx_nodb(&ctx);
-    X509V3_set_ctx(&ctx, nullptr, cert, nullptr, nullptr, 0);
-    X509_EXTENSION *ex = X509V3_EXT_conf_nid(nullptr, &ctx, NID_subject_key_identifier, (char *)"hash");
-    return ex;
+    // RFC 5280 method 1 hashes the contents of the subjectPublicKey BIT STRING.
+    unsigned char digest[EVP_MAX_MD_SIZE];
+    unsigned int  length = 0;
+    if (X509_pubkey_digest(cert, EVP_sha1(), digest, &length) != 1)
+        return nullptr;
+
+    std::unique_ptr<ASN1_OCTET_STRING, decltype(&ASN1_OCTET_STRING_free)> id(ASN1_OCTET_STRING_new(),
+                                                                             ASN1_OCTET_STRING_free);
+    if (!id || ASN1_OCTET_STRING_set(id.get(), digest, length) != 1)
+        return nullptr;
+    return X509V3_EXT_i2d(NID_subject_key_identifier, 0, id.get());
 }
 
 static X509_EXTENSION *new_basic_constraints(bool ca, int pathlen)

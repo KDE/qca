@@ -55,6 +55,16 @@ private:
 void TLSUnitTest::initTestCase()
 {
     m_init = new QCA::Initializer;
+#ifdef QCA_TEST_BORINGSSL
+    const QString provider = QStringLiteral("qca-ossl");
+    for (const char *feature :
+         {"tls", "dtls", "dtls-srtp", "rsa", "ed25519", "dh", "aes128-gcm", "hkdf(sha256)", "pkcs12"})
+        QVERIFY2(QCA::isSupported(feature, provider), feature);
+    for (const char *feature : {"cms", "dsa", "dsa-raw", "aes128-ccm", "aes128-cfb", "ripemd160", "blowfish-cbc"})
+        QVERIFY2(!QCA::isSupported(feature, provider), feature);
+    QVERIFY(!QCA::PKey::supportedTypes(provider).contains(QCA::PKey::DSA));
+    QVERIFY(!QCA::PKey::supportedIOTypes(provider).contains(QCA::PKey::DSA));
+#endif
 }
 
 void TLSUnitTest::cleanupTestCase()
@@ -147,9 +157,14 @@ void TLSUnitTest::testCipherList()
 
         // It seems recent openssl removed some insecure TLS<=1.1 ciphers suites. So no tests.
         QStringList cipherList = tls->supportedCipherSuites(QCA::TLS::TLS_v1_2);
+        QVERIFY(cipherList.contains(QStringLiteral("TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256")));
+#ifdef QCA_TEST_BORINGSSL
+        QVERIFY(!cipherList.contains(QStringLiteral("TLS_DHE_RSA_WITH_AES_256_CBC_SHA")));
+#else
         QVERIFY(cipherList.contains(QStringLiteral("TLS_DHE_RSA_WITH_AES_256_CBC_SHA")));
-        QVERIFY(cipherList.contains(QStringLiteral("TLS_RSA_WITH_AES_256_CBC_SHA")));
         QVERIFY(cipherList.contains(QStringLiteral("TLS_DHE_RSA_WITH_AES_128_CBC_SHA")));
+#endif
+        QVERIFY(cipherList.contains(QStringLiteral("TLS_RSA_WITH_AES_256_CBC_SHA")));
         QVERIFY(cipherList.contains(QStringLiteral("TLS_RSA_WITH_AES_128_CBC_SHA")));
         QVERIFY(!cipherList.contains(QStringLiteral("TLS_AES_128_GCM_SHA256")));
         QVERIFY(!cipherList.contains(QStringLiteral("TLS_KRB5_WITH_IDEA_CBC_SHA")));

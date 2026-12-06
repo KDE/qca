@@ -3102,6 +3102,35 @@ void CipherUnitTest::cast5()
         qWarning() << "NONE of the providers supports CAST5:" << providersToTest;
 }
 
+void CipherUnitTest::invalidCipherSetup()
+{
+    const QString provider = QStringLiteral("qca-ossl");
+    if (!QCA::isSupported("aes128-cbc", provider))
+        QSKIP("qca-ossl AES-CBC is unavailable");
+
+    const QCA::SymmetricKey         goodKey(QCA::SecureArray(16, 'k'));
+    const QCA::SymmetricKey         shortKey(QCA::SecureArray(15, 'k'));
+    const QCA::InitializationVector goodIv(QCA::SecureArray(16, 'i'));
+    const QCA::InitializationVector shortIv(QCA::SecureArray(15, 'i'));
+    const QCA::SecureArray          input(16, 'x');
+    QCA::Cipher                     cipher(
+        QStringLiteral("aes128"), QCA::Cipher::CBC, QCA::Cipher::NoPadding, QCA::Encode, goodKey, goodIv, provider);
+    const auto expected = cipher.update(input);
+    QVERIFY(cipher.ok());
+    QVERIFY(!expected.isEmpty());
+
+    cipher.setup(QCA::Encode, shortKey, goodIv);
+    QVERIFY(cipher.update(input).isEmpty());
+    QVERIFY(!cipher.ok());
+    cipher.setup(QCA::Encode, goodKey, shortIv);
+    QVERIFY(cipher.final().isEmpty());
+    QVERIFY(!cipher.ok());
+
+    cipher.setup(QCA::Encode, goodKey, goodIv);
+    QCOMPARE(cipher.update(input).toByteArray(), expected.toByteArray());
+    QVERIFY(cipher.ok());
+}
+
 void CipherUnitTest::unsupportedContext()
 {
     const QString missing = QStringLiteral("qca-test-unsupported");

@@ -40,7 +40,7 @@ int passphrase_cb(char *buf, int size, int rwflag, void *u)
     return 0;
 }
 
-#if OPENSSL_VERSION_NUMBER < 0x30000000L
+#if OPENSSL_VERSION_NUMBER < 0x30000000L && !defined(OPENSSL_IS_BORINGSSL)
 
 #ifndef RSA_F_RSA_OSSL_PRIVATE_DECRYPT
 #define RSA_F_RSA_OSSL_PRIVATE_DECRYPT RSA_F_RSA_EAY_PRIVATE_DECRYPT
@@ -130,11 +130,11 @@ static RSA *createFromExistingLegacy(const RSAPrivateKey &key)
     return r;
 }
 
-#endif // OPENSSL_VERSION_NUMBER < 0x30000000L
+#endif
 
 EVP_PKEY *createPkeyFromExisting(const RSAPrivateKey &key)
 {
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
+#if OPENSSL_VERSION_NUMBER >= 0x30000000L || defined(OPENSSL_IS_BORINGSSL)
     if (key.isNull() || !key.canExport())
         return nullptr;
 
@@ -143,6 +143,15 @@ EVP_PKEY *createPkeyFromExisting(const RSAPrivateKey &key)
         return nullptr;
 
     const unsigned char *data     = reinterpret_cast<const unsigned char *>(der.constData());
+#ifdef OPENSSL_IS_BORINGSSL
+    const auto *end  = data + der.size();
+    EVP_PKEY   *pkey = d2i_AutoPrivateKey(nullptr, &data, der.size());
+    if (!pkey || EVP_PKEY_id(pkey) != EVP_PKEY_RSA || data != end) {
+        EVP_PKEY_free(pkey);
+        return nullptr;
+    }
+    return pkey;
+#else
     size_t               dataSize = static_cast<size_t>(der.size());
 
     EVP_PKEY *pkey = nullptr;
@@ -170,6 +179,7 @@ EVP_PKEY *createPkeyFromExisting(const RSAPrivateKey &key)
     }
 
     return pkey;
+#endif
 #else
     EVP_PKEY *pkey = EVP_PKEY_new();
     if (!pkey)

@@ -107,8 +107,10 @@ static EVP_PKEY *dhFromParameters(const DLGroup &domain, const BigInteger &y, co
     if (!p || !g || !publicKey || (x && !privateKey))
         return nullptr;
 
+#ifndef OPENSSL_IS_BORINGSSL
     if (privateKey)
         BN_set_flags(privateKey.get(), BN_FLG_CONSTTIME);
+#endif
 
     return dhFromBignums(p.get(), g.get(), publicKey.get(), privateKey.get());
 }
@@ -283,4 +285,3 @@ BigInteger DHKey::x() const
 
 
 } // namespace opensslQCAPlugin
-

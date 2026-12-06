@@ -8,6 +8,9 @@ target_link_qca_test_libraries(pkits)
 if(WITH_ossl_PLUGIN_INTERNAL AND QCA_OSSL_USES_LIBRESSL)
   target_compile_definitions(pkits PRIVATE QCA_OSSL_USES_LIBRESSL)
 endif()
+if(QCA_BORINGSSL_ROOT)
+  target_compile_definitions(pkits PRIVATE QCA_TEST_BORINGSSL)
+endif()
 
 
 FOREACH( testFileName BadnotAfterDateCACert.crt RFC3280MandatoryAttributeTypesCACRL.crl BadnotAfterDateCACRL.crl

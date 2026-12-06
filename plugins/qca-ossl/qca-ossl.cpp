@@ -49,6 +49,7 @@
 
 #include <openssl/crypto.h>
 #include <openssl/err.h>
+#include <openssl/opensslconf.h>
 #include <openssl/opensslv.h>
 #include <openssl/pem.h>
 #include <openssl/pkcs12.h>
@@ -63,7 +64,9 @@
 #include <openssl/params.h>
 #endif
 
-#ifndef LIBRESSL_VERSION_NUMBER
+#if defined(OPENSSL_IS_BORINGSSL)
+#include <openssl/hkdf.h>
+#elif !defined(LIBRESSL_VERSION_NUMBER)
 #include <openssl/kdf.h>
 #endif
 
@@ -463,6 +466,21 @@ public:
                          const InitializationVector &info,
                          unsigned int                keyLength) override
     {
+#ifdef OPENSSL_IS_BORINGSSL
+        if (keyLength == 0 || keyLength > 255 * SHA256_DIGEST_LENGTH)
+            return {};
+        SecureArray out(keyLength);
+        if (::HKDF(reinterpret_cast<unsigned char *>(out.data()),
+                   out.size(),
+                   EVP_sha256(),
+                   reinterpret_cast<const unsigned char *>(secret.constData()),
+                   secret.size(),
+                   reinterpret_cast<const unsigned char *>(salt.constData()),
+                   salt.size(),
+                   reinterpret_cast<const unsigned char *>(info.constData()),
+                   info.size()) != 1)
+            return {};
+#else
         SecureArray out(keyLength);
 #ifdef EVP_PKEY_HKDF
         EVP_PKEY_CTX *pctx = EVP_PKEY_CTX_new_id(EVP_PKEY_HKDF, nullptr);
@@ -509,6 +527,7 @@ public:
         }
         HMAC_CTX_cleanup(&hmac);
         OPENSSL_cleanse(prk, sizeof prk);
+#endif
 #endif
         return out;
     }
@@ -1273,6 +1292,7 @@ public:
     }
 };
 
+#ifdef HAVE_OPENSSL_PKCS7_ENCRYPT
 class CMSContext : public SMSContext
 {
     Q_OBJECT
@@ -1893,6 +1913,7 @@ MessageContext *CMSContext::createMessage()
 {
     return new MyMessageContext(this, provider());
 }
+#endif
 
 class opensslCipherContext : public CipherContext
 {
@@ -1903,7 +1924,6 @@ public:
     {
         m_cryptoAlgorithm = algorithm;
         m_context         = EVP_CIPHER_CTX_new();
-        EVP_CIPHER_CTX_reset(m_context);
         m_pad  = pad;
         m_type = type;
     }
@@ -1913,16 +1933,15 @@ public:
     {
         m_cryptoAlgorithm = other.m_cryptoAlgorithm;
         m_context         = EVP_CIPHER_CTX_new();
-        EVP_CIPHER_CTX_copy(m_context, other.m_context);
         m_direction = other.m_direction;
         m_pad       = other.m_pad;
         m_type      = other.m_type;
         m_tag       = other.m_tag;
+        m_ready           = other.m_ready && m_context && EVP_CIPHER_CTX_copy(m_context, other.m_context) == 1;
     }
 
     ~opensslCipherContext() override
     {
-        EVP_CIPHER_CTX_reset(m_context);
         EVP_CIPHER_CTX_free(m_context);
     }
 
@@ -1930,31 +1949,47 @@ public:
     {
         m_tag       = tag;
         m_direction = dir;
-        if ((m_cryptoAlgorithm == EVP_des_ede3()) && (key.size() == 16)) {
-            // this is really a two key version of triple DES.
-            m_cryptoAlgorithm = EVP_des_ede();
+        m_ready     = false;
+        if (!m_context || EVP_CIPHER_CTX_reset(m_context) != 1 || key.isEmpty() || (dir != Encode && dir != Decode))
+            return;
+
+        const EVP_CIPHER *algorithm = m_cryptoAlgorithm;
+        if (key.size() == 16) {
+            if (algorithm == EVP_des_ede3())
+                algorithm = EVP_des_ede();
+            else if (algorithm == EVP_des_ede3_cbc())
+                algorithm = EVP_des_ede_cbc();
         }
-        if (Encode == m_direction) {
-            EVP_EncryptInit_ex(m_context, m_cryptoAlgorithm, nullptr, nullptr, nullptr);
-            EVP_CIPHER_CTX_set_key_length(m_context, key.size());
-            if (m_type.endsWith(QLatin1String("gcm")) || m_type.endsWith(QLatin1String("ccm"))) {
-                int parameter = m_type.endsWith(QLatin1String("gcm")) ? EVP_CTRL_GCM_SET_IVLEN : EVP_CTRL_CCM_SET_IVLEN;
-                EVP_CIPHER_CTX_ctrl(m_context, parameter, iv.size(), nullptr);
-            }
-            EVP_EncryptInit_ex(
-                m_context, nullptr, nullptr, (const unsigned char *)(key.data()), (const unsigned char *)(iv.data()));
+        const bool encrypt = dir == Encode;
+        if (EVP_CipherInit_ex(m_context, algorithm, nullptr, nullptr, nullptr, encrypt) != 1 ||
+            EVP_CIPHER_CTX_set_key_length(m_context, key.size()) != 1)
+            return;
+
+        const auto *ivData = reinterpret_cast<const unsigned char *>(iv.constData());
+        if (m_type.endsWith(QLatin1String("gcm")) || m_type.endsWith(QLatin1String("ccm"))) {
+#ifdef OPENSSL_IS_BORINGSSL
+            if (tag.isEmpty() || tag.size() > 16)
+                return;
+#endif
+            if (iv.isEmpty() || EVP_CIPHER_CTX_ctrl(m_context, EVP_CTRL_AEAD_SET_IVLEN, iv.size(), nullptr) != 1)
+                return;
         } else {
-            EVP_DecryptInit_ex(m_context, m_cryptoAlgorithm, nullptr, nullptr, nullptr);
-            EVP_CIPHER_CTX_set_key_length(m_context, key.size());
-            if (m_type.endsWith(QLatin1String("gcm")) || m_type.endsWith(QLatin1String("ccm"))) {
-                int parameter = m_type.endsWith(QLatin1String("gcm")) ? EVP_CTRL_GCM_SET_IVLEN : EVP_CTRL_CCM_SET_IVLEN;
-                EVP_CIPHER_CTX_ctrl(m_context, parameter, iv.size(), nullptr);
-            }
-            EVP_DecryptInit_ex(
-                m_context, nullptr, nullptr, (const unsigned char *)(key.data()), (const unsigned char *)(iv.data()));
+            const int ivLength = EVP_CIPHER_CTX_iv_length(m_context);
+            if (ivLength < 0 || (ivLength > 0 && iv.size() != ivLength))
+                return;
+            if (ivLength == 0)
+                ivData = nullptr;
         }
 
-        EVP_CIPHER_CTX_set_padding(m_context, m_pad);
+        m_ready = EVP_CipherInit_ex(m_context,
+                                    nullptr,
+                                    nullptr,
+                                    reinterpret_cast<const unsigned char *>(key.constData()),
+                                    ivData,
+                                    encrypt) == 1 &&
+            EVP_CIPHER_CTX_set_padding(m_context, m_pad) == 1;
+        if (!m_ready)
+            EVP_CIPHER_CTX_reset(m_context);
     }
 
     Provider::Context *clone() const override
@@ -1964,7 +1999,7 @@ public:
 
     int blockSize() const override
     {
-        return EVP_CIPHER_CTX_block_size(m_context);
+        return EVP_CIPHER_block_size(m_cryptoAlgorithm);
     }
 
     AuthTag tag() const override
@@ -1974,6 +2009,9 @@ public:
 
     bool update(const SecureArray &in, SecureArray *out) override
     {
+        if (!m_ready || in.size() > std::numeric_limits<int>::max() - blockSize())
+            return false;
+
         // This works around a problem in OpenSSL, where it asserts if
         // there is nothing to encrypt.
         if (0 == in.size())
@@ -2000,6 +2038,9 @@ public:
 
     bool final(SecureArray *out) override
     {
+        if (!m_ready)
+            return false;
+
         out->resize(blockSize());
         int resultLength;
         if (Encode == m_direction) {
@@ -2007,15 +2048,13 @@ public:
                 return false;
             }
             if (m_tag.size() && (m_type.endsWith(QLatin1String("gcm")) || m_type.endsWith(QLatin1String("ccm")))) {
-                int parameter = m_type.endsWith(QLatin1String("gcm")) ? EVP_CTRL_GCM_GET_TAG : EVP_CTRL_CCM_GET_TAG;
-                if (0 == EVP_CIPHER_CTX_ctrl(m_context, parameter, m_tag.size(), (unsigned char *)m_tag.data())) {
+                if (0 == EVP_CIPHER_CTX_ctrl(m_context, EVP_CTRL_AEAD_GET_TAG, m_tag.size(), m_tag.data())) {
                     return false;
                 }
             }
         } else {
             if (m_tag.size() && (m_type.endsWith(QLatin1String("gcm")) || m_type.endsWith(QLatin1String("ccm")))) {
-                int parameter = m_type.endsWith(QLatin1String("gcm")) ? EVP_CTRL_GCM_SET_TAG : EVP_CTRL_CCM_SET_TAG;
-                if (0 == EVP_CIPHER_CTX_ctrl(m_context, parameter, m_tag.size(), m_tag.data())) {
+                if (0 == EVP_CIPHER_CTX_ctrl(m_context, EVP_CTRL_AEAD_SET_TAG, m_tag.size(), m_tag.data())) {
                     return false;
                 }
             }
@@ -2055,10 +2094,11 @@ public:
 protected:
     EVP_CIPHER_CTX   *m_context;
     const EVP_CIPHER *m_cryptoAlgorithm;
-    Direction         m_direction;
+    Direction         m_direction = Encode;
     int               m_pad;
     QString           m_type;
     AuthTag           m_tag;
+    bool              m_ready = false;
 };
 
 static QStringList all_hash_types()
@@ -2097,7 +2137,9 @@ static QStringList all_hash_types()
     list += QStringLiteral("blake2b_512");
 #endif
     if (s_legacyProviderAvailable) {
+#ifndef OPENSSL_NO_RMD160
         list += QStringLiteral("ripemd160");
+#endif
 #ifdef HAVE_OPENSSL_MD2
         list += QStringLiteral("md2");
 #endif
@@ -2114,7 +2156,9 @@ static QStringList all_cipher_types()
 {
     QStringList list;
     list += QStringLiteral("aes128-ecb");
+#ifdef HAVE_OPENSSL_AES_CFB
     list += QStringLiteral("aes128-cfb");
+#endif
     list += QStringLiteral("aes128-cbc");
     list += QStringLiteral("aes128-cbc-pkcs7");
     list += QStringLiteral("aes128-ofb");
@@ -2128,7 +2172,9 @@ static QStringList all_cipher_types()
     list += QStringLiteral("aes128-ccm");
 #endif
     list += QStringLiteral("aes192-ecb");
+#ifdef HAVE_OPENSSL_AES_CFB
     list += QStringLiteral("aes192-cfb");
+#endif
     list += QStringLiteral("aes192-cbc");
     list += QStringLiteral("aes192-cbc-pkcs7");
     list += QStringLiteral("aes192-ofb");
@@ -2144,7 +2190,9 @@ static QStringList all_cipher_types()
     list += QStringLiteral("aes256-ecb");
     list += QStringLiteral("aes256-cbc");
     list += QStringLiteral("aes256-cbc-pkcs7");
+#ifdef HAVE_OPENSSL_AES_CFB
     list += QStringLiteral("aes256-cfb");
+#endif
     list += QStringLiteral("aes256-ofb");
 #ifdef HAVE_OPENSSL_AES_CTR
     list += QStringLiteral("aes256-ctr");
@@ -2158,17 +2206,23 @@ static QStringList all_cipher_types()
     list += QStringLiteral("tripledes-ecb");
     list += QStringLiteral("tripledes-cbc");
     if (s_legacyProviderAvailable) {
+#ifndef OPENSSL_NO_BF
         list += QStringLiteral("blowfish-ecb");
         list += QStringLiteral("blowfish-cbc-pkcs7");
         list += QStringLiteral("blowfish-cbc");
         list += QStringLiteral("blowfish-cfb");
         list += QStringLiteral("blowfish-ofb");
+#endif
         list += QStringLiteral("des-ecb");
         list += QStringLiteral("des-ecb-pkcs7");
         list += QStringLiteral("des-cbc");
         list += QStringLiteral("des-cbc-pkcs7");
+#ifdef HAVE_OPENSSL_DES_CFB
         list += QStringLiteral("des-cfb");
+#endif
+#ifdef HAVE_OPENSSL_DES_OFB
         list += QStringLiteral("des-ofb");
+#endif
 #ifndef OPENSSL_NO_CAST
         list += QStringLiteral("cast5-ecb");
         list += QStringLiteral("cast5-cbc");
@@ -2197,9 +2251,11 @@ static QStringList all_mac_types()
 #ifdef SHA512_DIGEST_LENGTH
     list += QStringLiteral("hmac(sha512)");
 #endif
+#ifndef OPENSSL_NO_RMD160
     if (s_legacyProviderAvailable) {
         list += QStringLiteral("hmac(ripemd160)");
     }
+#endif
     return list;
 }
 
@@ -2366,8 +2422,10 @@ public:
 #endif
         list += QStringLiteral("dlgroup");
         list += QStringLiteral("rsa");
+#ifndef OPENSSL_IS_BORINGSSL
         list += QStringLiteral("dsa");
         list += QStringLiteral("dsa-raw");
+#endif
         list += QStringLiteral("dh");
         list += QStringLiteral("cert");
         list += QStringLiteral("csr");
@@ -2377,7 +2435,9 @@ public:
         list += QStringLiteral("dtls");
         if (!supportedOsslSRTPProfiles().isEmpty())
             list += QStringLiteral("dtls-srtp");
+#ifdef HAVE_OPENSSL_PKCS7_ENCRYPT
         list += QStringLiteral("cms");
+#endif
         list += QStringLiteral("ca");
 
         return list;
@@ -2485,8 +2545,10 @@ public:
 #endif
         else if (type == QLatin1String("aes128-ecb"))
             return new opensslCipherContext(EVP_aes_128_ecb(), 0, this, type);
+#ifdef HAVE_OPENSSL_AES_CFB
         else if (type == QLatin1String("aes128-cfb"))
             return new opensslCipherContext(EVP_aes_128_cfb(), 0, this, type);
+#endif
         else if (type == QLatin1String("aes128-cbc"))
             return new opensslCipherContext(EVP_aes_128_cbc(), 0, this, type);
         else if (type == QLatin1String("aes128-cbc-pkcs7"))
@@ -2507,8 +2569,10 @@ public:
 #endif
         else if (type == QLatin1String("aes192-ecb"))
             return new opensslCipherContext(EVP_aes_192_ecb(), 0, this, type);
+#ifdef HAVE_OPENSSL_AES_CFB
         else if (type == QLatin1String("aes192-cfb"))
             return new opensslCipherContext(EVP_aes_192_cfb(), 0, this, type);
+#endif
         else if (type == QLatin1String("aes192-cbc"))
             return new opensslCipherContext(EVP_aes_192_cbc(), 0, this, type);
         else if (type == QLatin1String("aes192-cbc-pkcs7"))
@@ -2529,8 +2593,10 @@ public:
 #endif
         else if (type == QLatin1String("aes256-ecb"))
             return new opensslCipherContext(EVP_aes_256_ecb(), 0, this, type);
+#ifdef HAVE_OPENSSL_AES_CFB
         else if (type == QLatin1String("aes256-cfb"))
             return new opensslCipherContext(EVP_aes_256_cfb(), 0, this, type);
+#endif
         else if (type == QLatin1String("aes256-cbc"))
             return new opensslCipherContext(EVP_aes_256_cbc(), 0, this, type);
         else if (type == QLatin1String("aes256-cbc-pkcs7"))
@@ -2555,8 +2621,10 @@ public:
             return new MyDLGroup(this);
         else if (type == QLatin1String("rsa"))
             return new RSAKey(this);
+#ifndef OPENSSL_IS_BORINGSSL
         else if (type == QLatin1String("dsa"))
             return new DSAKey(this);
+#endif
 #ifdef EVP_PKEY_ED25519
         else if (type == QLatin1String("ed25519"))
             return new Ed25519Key(this, nullptr, false);
@@ -2575,8 +2643,10 @@ public:
             return new OsslTLSContext(this);
         else if (type == QLatin1String("dtls"))
             return new OsslDTLSContext(this);
+#ifdef HAVE_OPENSSL_PKCS7_ENCRYPT
         else if (type == QLatin1String("cms"))
             return new CMSContext(this);
+#endif
         else if (type == QLatin1String("ca"))
             return new MyCAContext(this);
         else if (type == QLatin1String("tripledes-ecb"))
@@ -2587,6 +2657,7 @@ public:
             return new MyPKCS12Context(this);
 
         else if (s_legacyProviderAvailable) {
+#ifndef OPENSSL_NO_BF
             if (type == QLatin1String("blowfish-ecb"))
                 return new opensslCipherContext(EVP_bf_ecb(), 0, this, type);
             else if (type == QLatin1String("blowfish-cfb"))
@@ -2597,7 +2668,8 @@ public:
                 return new opensslCipherContext(EVP_bf_cbc(), 0, this, type);
             else if (type == QLatin1String("blowfish-cbc-pkcs7"))
                 return new opensslCipherContext(EVP_bf_cbc(), 1, this, type);
-            else if (type == QLatin1String("des-ecb"))
+#endif
+            if (type == QLatin1String("des-ecb"))
                 return new opensslCipherContext(EVP_des_ecb(), 0, this, type);
             else if (type == QLatin1String("des-ecb-pkcs7"))
                 return new opensslCipherContext(EVP_des_ecb(), 1, this, type);
@@ -2605,10 +2677,14 @@ public:
                 return new opensslCipherContext(EVP_des_cbc(), 0, this, type);
             else if (type == QLatin1String("des-cbc-pkcs7"))
                 return new opensslCipherContext(EVP_des_cbc(), 1, this, type);
+#ifdef HAVE_OPENSSL_DES_CFB
             else if (type == QLatin1String("des-cfb"))
                 return new opensslCipherContext(EVP_des_cfb(), 0, this, type);
+#endif
+#ifdef HAVE_OPENSSL_DES_OFB
             else if (type == QLatin1String("des-ofb"))
                 return new opensslCipherContext(EVP_des_ofb(), 0, this, type);
+#endif
 #ifndef OPENSSL_NO_CAST
             else if (type == QLatin1String("cast5-ecb"))
                 return new opensslCipherContext(EVP_cast5_ecb(), 0, this, type);
@@ -2621,10 +2697,12 @@ public:
             else if (type == QLatin1String("cast5-ofb"))
                 return new opensslCipherContext(EVP_cast5_ofb(), 0, this, type);
 #endif
+#ifndef OPENSSL_NO_RMD160
             else if (type == QLatin1String("hmac(ripemd160)"))
                 return new opensslHMACContext(EVP_ripemd160(), this, type);
             else if (type == QLatin1String("ripemd160"))
                 return new opensslHashContext(EVP_ripemd160(), this, type);
+#endif
 #ifdef HAVE_OPENSSL_MD2
             else if (type == QLatin1String("md2"))
                 return new opensslHashContext(EVP_md2(), this, type);

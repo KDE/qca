@@ -94,7 +94,12 @@ const EVP_CIPHER *pbeCipher(PBEAlgorithm pbe)
 {
     switch (pbe) {
     case PBES2_TripleDES_SHA1: return EVP_des_ede3_cbc();
-    case PBES2_DES_SHA1: return EVP_des_cbc();
+    case PBES2_DES_SHA1:
+#ifdef OPENSSL_IS_BORINGSSL
+        return nullptr;
+#else
+        return EVP_des_cbc();
+#endif
     default: return nullptr;
     }
 }
@@ -120,7 +125,9 @@ QList<PKey::Type> MyPKeyContext::supportedTypes() const
 {
     QList<PKey::Type> list;
     list += PKey::RSA;
+#ifndef OPENSSL_IS_BORINGSSL
     list += PKey::DSA;
+#endif
     list += PKey::DH;
 #ifdef EVP_PKEY_ED25519
     list += PKey::Ed25519;
@@ -132,7 +139,9 @@ QList<PKey::Type> MyPKeyContext::supportedIOTypes() const
 {
     QList<PKey::Type> list;
     list += PKey::RSA;
+#ifndef OPENSSL_IS_BORINGSSL
     list += PKey::DSA;
+#endif
 #ifdef EVP_PKEY_ED25519
     list += PKey::Ed25519;
 #endif
@@ -142,7 +151,9 @@ QList<PKey::Type> MyPKeyContext::supportedIOTypes() const
 QList<PBEAlgorithm> MyPKeyContext::supportedPBEAlgorithms() const
 {
     QList<PBEAlgorithm> list;
+#ifndef OPENSSL_IS_BORINGSSL
     list += PBES2_DES_SHA1;
+#endif
     list += PBES2_TripleDES_SHA1;
     return list;
 }
@@ -176,8 +187,10 @@ EVP_PKEY *MyPKeyContext::get_pkey() const
     PKey::Type t = k->type();
     if (t == PKey::RSA)
         return static_cast<RSAKey *>(k.get())->pkey();
+#ifndef OPENSSL_IS_BORINGSSL
     else if (t == PKey::DSA)
         return static_cast<DSAKey *>(k.get())->pkey();
+#endif
 #ifdef EVP_PKEY_ED25519
     else if (t == PKey::Ed25519)
         return static_cast<Ed25519Key *>(k.get())->pkey();
@@ -195,8 +208,10 @@ PKeyBase *MyPKeyContext::pkeyToBase(EVP_PKEY *pkey, bool sec) const
     const int type = EVP_PKEY_type(EVP_PKEY_id(owned.get()));
     if (type == EVP_PKEY_RSA)
         return new RSAKey(provider(), owned.release(), sec);
+#ifndef OPENSSL_IS_BORINGSSL
     if (type == EVP_PKEY_DSA)
         return new DSAKey(provider(), owned.release(), sec);
+#endif
     if (type == EVP_PKEY_DH)
         return new DHKey(provider(), owned.release(), sec);
 #ifdef EVP_PKEY_ED25519
@@ -233,15 +248,13 @@ QByteArray MyPKeyContext::serializePublic(bool pem) const
 SecureArray MyPKeyContext::serializePrivate(bool pem, const SecureArray &passphrase, PBEAlgorithm pbe) const
 {
     EVP_PKEY *pkey = exportableKey();
-    const EVP_CIPHER *cipher = pbeCipher(pbe);
-    if (!pkey || !cipher)
+    const EVP_CIPHER *cipher = passphrase.isEmpty() ? nullptr : pbeCipher(pbe);
+    if (!pkey || (!passphrase.isEmpty() && !cipher))
         return {};
 
     PrivateBioPtr bio(BIO_new(BIO_s_mem()));
     if (!bio)
         return {};
-    if (passphrase.isEmpty())
-        cipher = nullptr;
     // Preserve the existing OpenSSL default password callback semantics.
     void *password = passphrase.isEmpty() ? nullptr : const_cast<char *>(passphrase.constData());
     const int written = pem

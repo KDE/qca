@@ -5,8 +5,8 @@ set(veloxunittest_bin_SRCS veloxunittest.cpp)
 add_executable(veloxunittest ${veloxunittest_bin_SRCS})
 
 target_link_qca_test_libraries(veloxunittest)
-if(HAVE_OPENSSL_CLIENT_HELLO_CB)
-    target_compile_definitions(veloxunittest PRIVATE HAVE_OPENSSL_CLIENT_HELLO_CB)
+if(HAVE_OPENSSL_CLIENT_HELLO_CB OR QCA_BORINGSSL_ROOT)
+    target_compile_definitions(veloxunittest PRIVATE QCA_TEST_SERVER_SNI)
 endif()
 
 set(VELOX_CERTIFICATES

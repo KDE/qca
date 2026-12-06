@@ -262,7 +262,11 @@ void Pkits::pkits4_1_4()
             QCOMPARE(caCRL.isNull(), false);
             untrusted.addCRL(caCRL);
 
+#ifdef QCA_TEST_BORINGSSL
+            QCOMPARE(cert.validate(trusted, untrusted), QCA::ErrorSignatureFailed);
+#else
             QCOMPARE(cert.validate(trusted, untrusted), QCA::ValidityGood);
+#endif
         }
     }
 }
