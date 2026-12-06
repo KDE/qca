@@ -248,7 +248,7 @@ class SecureMessage::Private : public QObject
 public:
     SecureMessage       *q;
     MessageContext      *c;
-    SecureMessageSystem *system;
+    SecureMessage::Type messageType = SecureMessage::CMS;
 
     bool                  bundleSigner, smime;
     SecureMessage::Format format;
@@ -273,7 +273,6 @@ public:
     {
         q      = _q;
         c      = nullptr;
-        system = nullptr;
 
         readyReadTrigger.setSingleShot(true);
         bytesWrittenTrigger.setSingleShot(true);
@@ -287,7 +286,8 @@ public:
 
     void init()
     {
-        connect(c, &MessageContext::updated, this, &Private::updated);
+        if (c)
+            connect(c, &MessageContext::updated, this, &Private::updated);
     }
 
     void reset(ResetMode mode)
@@ -307,6 +307,7 @@ public:
             detachedSig.clear();
             hashName = QString();
             signers.clear();
+            dtext.clear();
         }
 
         if (mode >= ResetAll) {
@@ -316,6 +317,16 @@ public:
             to.clear();
             from.clear();
         }
+    }
+
+    bool begin()
+    {
+        reset(ResetSessionAndData);
+        if (c)
+            return true;
+        dtext = QStringLiteral("Secure message provider context unavailable");
+        finishedTrigger.start();
+        return false;
     }
 
 public Q_SLOTS:
@@ -381,9 +392,15 @@ public Q_SLOTS:
 
 SecureMessage::SecureMessage(SecureMessageSystem *system)
 {
-    d         = new Private(this);
-    d->system = system;
-    d->c      = static_cast<SMSContext *>(d->system->context())->createMessage();
+    d = new Private(this);
+    if (system) {
+        if (qobject_cast<QCA::OpenPGP *>(system))
+            d->messageType = SecureMessage::OpenPGP;
+        if (auto *ctx = static_cast<SMSContext *>(system->context()))
+            d->c = ctx->createMessage();
+    }
+    if (d->c)
+        d->messageType = d->c->type();
     change(d->c);
     d->init();
 }
@@ -395,22 +412,22 @@ SecureMessage::~SecureMessage()
 
 SecureMessage::Type SecureMessage::type() const
 {
-    return d->c->type();
+    return d->messageType;
 }
 
 bool SecureMessage::canSignMultiple() const
 {
-    return d->c->canSignMultiple();
+    return d->c && d->c->canSignMultiple();
 }
 
 bool SecureMessage::canClearsign() const
 {
-    return (type() == OpenPGP);
+    return d->c && type() == OpenPGP;
 }
 
 bool SecureMessage::canSignAndEncrypt() const
 {
-    return (type() == OpenPGP);
+    return d->c && type() == OpenPGP;
 }
 
 void SecureMessage::reset()
@@ -480,27 +497,31 @@ void SecureMessage::setSigners(const SecureMessageKeyList &keys)
 
 void SecureMessage::startEncrypt()
 {
-    d->reset(ResetSessionAndData);
+    if (!d->begin())
+        return;
     d->c->setupEncrypt(d->to);
     d->c->start(d->format, MessageContext::Encrypt);
 }
 
 void SecureMessage::startDecrypt()
 {
-    d->reset(ResetSessionAndData);
+    if (!d->begin())
+        return;
     d->c->start(d->format, MessageContext::Decrypt);
 }
 
 void SecureMessage::startSign(SignMode m)
 {
-    d->reset(ResetSessionAndData);
+    if (!d->begin())
+        return;
     d->c->setupSign(d->from, m, d->bundleSigner, d->smime);
     d->c->start(d->format, MessageContext::Sign);
 }
 
 void SecureMessage::startVerify(const QByteArray &sig)
 {
-    d->reset(ResetSessionAndData);
+    if (!d->begin())
+        return;
     if (!sig.isEmpty())
         d->c->setupVerify(sig);
     d->c->start(d->format, MessageContext::Verify);
@@ -508,7 +529,8 @@ void SecureMessage::startVerify(const QByteArray &sig)
 
 void SecureMessage::startSignAndEncrypt()
 {
-    d->reset(ResetSessionAndData);
+    if (!d->begin())
+        return;
     d->c->setupEncrypt(d->to);
     d->c->setupSign(d->from, Message, d->bundleSigner, d->smime);
     d->c->start(d->format, MessageContext::SignAndEncrypt);
@@ -516,7 +538,8 @@ void SecureMessage::startSignAndEncrypt()
 
 void SecureMessage::update(const QByteArray &in)
 {
-    d->c->update(in);
+    if (d->c)
+        d->c->update(in);
 }
 
 QByteArray SecureMessage::read()
@@ -533,11 +556,14 @@ int SecureMessage::bytesAvailable() const
 
 void SecureMessage::end()
 {
-    d->c->end();
+    if (d->c)
+        d->c->end();
 }
 
 bool SecureMessage::waitForFinished(int msecs)
 {
+    if (!d->c)
+        return false;
     d->c->waitForFinished(msecs);
     d->updated();
     return d->success;
@@ -664,19 +690,22 @@ SecureMessageKeyList CMS::privateKeys() const
 void CMS::setTrustedCertificates(const CertificateCollection &trusted)
 {
     d->trusted = trusted;
-    static_cast<SMSContext *>(context())->setTrustedCertificates(trusted);
+    if (auto *ctx = static_cast<SMSContext *>(context()))
+        ctx->setTrustedCertificates(trusted);
 }
 
 void CMS::setUntrustedCertificates(const CertificateCollection &untrusted)
 {
     d->untrusted = untrusted;
-    static_cast<SMSContext *>(context())->setUntrustedCertificates(untrusted);
+    if (auto *ctx = static_cast<SMSContext *>(context()))
+        ctx->setUntrustedCertificates(untrusted);
 }
 
 void CMS::setPrivateKeys(const SecureMessageKeyList &keys)
 {
     d->privateKeys = keys;
-    static_cast<SMSContext *>(context())->setPrivateKeys(keys);
+    if (auto *ctx = static_cast<SMSContext *>(context()))
+        ctx->setPrivateKeys(keys);
 }
 
 }

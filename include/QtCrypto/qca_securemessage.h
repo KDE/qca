@@ -315,6 +315,8 @@ else
    \sa CMS
 
    \ingroup UserAPI
+   \note If no message context can be created, starting an operation reports
+   ErrorUnknown via finished(); success() and waitForFinished() return false.
 */
 class QCA_EXPORT SecureMessage : public QObject, public Algorithm
 {

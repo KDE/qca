@@ -23,6 +23,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <QSignalSpy>
 #include <QTest>
 #include <QDir>
 #include <QFile>
@@ -42,6 +43,7 @@ private Q_SLOTS:
     void cleanupTestCase();
     void hexConversions();
     void capabilities();
+    void missingProtocolContexts();
     void secureMemory();
     void relocatablePluginPaths();
 
@@ -140,6 +142,70 @@ void StaticUnitTest::relocatablePluginPaths()
     expected += configuredQtPaths;
     QCOMPARE(actual, expected);
 #endif
+}
+
+void StaticUnitTest::missingProtocolContexts()
+{
+    // Advertise features but fail context creation, even if other providers
+    // implement them. This exercises the failure after capability discovery.
+    class MissingProvider : public QCA::Provider
+    {
+    public:
+        int qcaVersion() const override { return QCA_VERSION; }
+        QString name() const override { return QStringLiteral("test-missing-protocol-context"); }
+        QStringList features() const override
+        {
+            return {QStringLiteral("tls"), QStringLiteral("dtls"), QStringLiteral("sasl"),
+                    QStringLiteral("cms"), QStringLiteral("openpgp")};
+        }
+        Context *createContext(const QString &) override { return nullptr; }
+    };
+    const QString provider = QStringLiteral("test-missing-protocol-context");
+    QVERIFY(QCA::insertProvider(new MissingProvider));
+    {
+        for (const auto mode : {QCA::TLS::Stream, QCA::TLS::Datagram}) {
+            QCA::TLS tls(mode, nullptr, provider);
+            QVERIFY(!tls.context());
+            QVERIFY(tls.supportedCipherSuites(QCA::TLS::TLS_v1_2).isEmpty());
+            QVERIFY(!tls.canCompress());
+            QSignalSpy error(&tls, &QCA::TLS::error);
+            tls.startClient(QStringLiteral("example.test"));
+            tls.reset(); // Cancel queued failure.
+            tls.startServer();
+            tls.write(QByteArray("secret"));
+            QTRY_COMPARE(error.count(), 1);
+            QCOMPARE(tls.errorCode(), QCA::TLS::ErrorInit);
+            QVERIFY(!tls.isHandshaken());
+            QVERIFY(tls.readOutgoing().isEmpty());
+        }
+        QCA::SASL sasl(nullptr, provider);
+        QVERIFY(!sasl.context());
+        QVERIFY(!sasl.supportsChannelBinding());
+        QSignalSpy error(&sasl, &QCA::SASL::error);
+        sasl.setUsername(QStringLiteral("user"));
+        sasl.startClient(QStringLiteral("xmpp"), QStringLiteral("example.test"),
+                         QStringList{QStringLiteral("SCRAM-SHA-256")}, QCA::SASL::AllowClientSendFirst);
+        sasl.write(QByteArray("secret"));
+        QTRY_COMPARE(error.count(), 1);
+        QCOMPARE(sasl.errorCode(), QCA::SASL::ErrorInit);
+        QCOMPARE(sasl.authCondition(), QCA::SASL::NoMechanism);
+        QVERIFY(sasl.readOutgoing().isEmpty());
+
+        QCA::CMS cms(nullptr, provider);
+        cms.setTrustedCertificates(QCA::CertificateCollection());
+        QCA::SecureMessage message(&cms);
+        QVERIFY(!message.context());
+        QSignalSpy finished(&message, &QCA::SecureMessage::finished);
+        message.startEncrypt();
+        message.update(QByteArray("secret"));
+        message.end();
+        QVERIFY(!message.waitForFinished(0));
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(!message.success());
+        QVERIFY(!message.verifySuccess());
+        QVERIFY(message.read().isEmpty());
+    }
+    QVERIFY(QCA::unloadProvider(provider));
 }
 
 QTEST_MAIN(StaticUnitTest)

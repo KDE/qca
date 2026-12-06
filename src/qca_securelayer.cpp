@@ -262,7 +262,8 @@ public:
             Close,
             CheckPeerCertificate,
             CertificateRequested,
-            HostNameReceived
+            HostNameReceived,
+            InitError
         };
 
         int type;
@@ -352,6 +353,9 @@ public:
 
         c = static_cast<TLSContext *>(q->context());
 
+        if (!c)
+            return;
+
         // parent the context to us, so that moveToThread works
         c->setParent(this);
 
@@ -362,7 +366,8 @@ public:
     ~Private() override
     {
         // context is owned by Algorithm, unparent so we don't double-delete
-        c->setParent(nullptr);
+        if (c)
+            c->setParent(nullptr);
     }
 
     void reset(ResetMode resetMode)
@@ -431,6 +436,12 @@ public:
 
     void start(bool serverMode)
     {
+        if (!c) {
+            errorCode = TLS::ErrorInit;
+            actionQueue += Action(Action::InitError);
+            actionTrigger.start();
+            return;
+        }
         state  = Initializing;
         server = serverMode;
 
@@ -497,7 +508,9 @@ public:
                 actionTrigger.start();
         }
 
-        if (a.type == Action::ReadyRead) {
+        if (a.type == Action::InitError) {
+            emit q->error();
+        } else if (a.type == Action::ReadyRead) {
             emit q->readyRead();
         } else if (a.type == Action::ReadyReadOutgoing) {
             emit q->readyReadOutgoing();
@@ -561,6 +574,8 @@ public:
 
     void update()
     {
+        if (!c)
+            return;
         QCA_logTextMessage(QStringLiteral("tls[%1]: update").arg(q->objectName()), Logger::Information);
 
         if (blocked) {
@@ -883,7 +898,7 @@ void TLS::reset()
 QStringList TLS::supportedCipherSuites(
     const Version &version) const // clazy:exclude=function-args-by-value TODO make it remove the & when we break ABI
 {
-    return d->c->supportedCipherSuites(version);
+    return d->c ? d->c->supportedCipherSuites(version) : QStringList();
 }
 
 void TLS::setCertificate(const CertificateChain &cert, const PrivateKey &key)
@@ -931,7 +946,7 @@ void TLS::setConstraints(SecurityLevel s)
         min = 129;
         break;
     case SL_Highest:
-        min = qMax(129, d->c->maxSSF());
+        min = d->c ? qMax(129, d->c->maxSSF()) : 129;
         break;
     }
 
@@ -981,12 +996,12 @@ void TLS::setSession(const TLSSession &session)
 
 bool TLS::canCompress() const
 {
-    return d->c->canCompress();
+    return d->c && d->c->canCompress();
 }
 
 bool TLS::canSetHostName() const
 {
-    return d->c->canSetHostName();
+    return d->c && d->c->canSetHostName();
 }
 
 QString TLS::hostName() const
@@ -1031,7 +1046,7 @@ QString TLS::defaultChannelBindingType() const
 
 QStringList TLS::supportedSRTPProfiles() const
 {
-    if (d->mode != TLS::Datagram)
+    if (!d->c || d->mode != TLS::Datagram)
         return QStringList();
 
     return d->c->supportedSRTPProfiles();
@@ -1039,7 +1054,7 @@ QStringList TLS::supportedSRTPProfiles() const
 
 bool TLS::setSRTPProfiles(const QStringList &profiles)
 {
-    if (d->mode != TLS::Datagram || d->state != TLS::Private::Inactive)
+    if (!d->c || d->mode != TLS::Datagram || d->state != TLS::Private::Inactive)
         return false;
 
     const QStringList supported = supportedSRTPProfiles();
@@ -1210,6 +1225,8 @@ void TLS::close()
 
 void TLS::write(const QByteArray &a)
 {
+    if (!d->c)
+        return;
     if (d->mode == Stream) {
         d->out.append(a);
         d->layer.addPlain(a.size());
@@ -1235,6 +1252,8 @@ QByteArray TLS::read()
 
 void TLS::writeIncoming(const QByteArray &a)
 {
+    if (!d->c)
+        return;
     if (d->mode == Stream)
         d->from_net.append(a);
     else
@@ -1430,7 +1449,8 @@ public:
             NextStep,
             Authenticated,
             ReadyRead,
-            ReadyReadOutgoing
+            ReadyReadOutgoing,
+            InitError
         };
 
         int        type;
@@ -1516,6 +1536,9 @@ public:
 
         c = static_cast<SASLContext *>(q->context());
 
+        if (!c)
+            return;
+
         // parent the context to us, so that moveToThread works
         c->setParent(this);
 
@@ -1525,7 +1548,8 @@ public:
     ~Private() override
     {
         // context is owned by Algorithm, unparent so we don't double-delete
-        c->setParent(nullptr);
+        if (c)
+            c->setParent(nullptr);
     }
 
     void reset(ResetMode mode)
@@ -1587,6 +1611,8 @@ public:
 
     void setup(const QString &service, const QString &host)
     {
+        if (!c)
+            return;
         c->setup(service, host, localSet ? &local : nullptr, remoteSet ? &remote : nullptr, ext_authid, ext_ssf);
         c->setConstraints(auth_flags, ssfmin, ssfmax);
         if (channelBindingSet) {
@@ -1616,6 +1642,12 @@ public:
 
     void start()
     {
+        if (!c) {
+            errorCode = SASL::ErrorInit;
+            actionQueue += Action(Action::InitError);
+            actionTrigger.start();
+            return;
+        }
         op    = OpStart;
         first = true;
 
@@ -1630,7 +1662,7 @@ public:
 
     void putServerFirstStep(const QString &mechanism, const QByteArray *clientInit)
     {
-        if (op != -1)
+        if (!c || op != -1)
             return;
 
         QCA_logTextMessage(QStringLiteral("sasl[%1]: c->serverFirstStep()").arg(q->objectName()), Logger::Information);
@@ -1640,7 +1672,7 @@ public:
 
     void putStep(const QByteArray &stepData)
     {
-        if (op != -1)
+        if (!c || op != -1)
             return;
 
         QCA_logTextMessage(QStringLiteral("sasl[%1]: c->nextStep()").arg(q->objectName()), Logger::Information);
@@ -1650,7 +1682,7 @@ public:
 
     void tryAgain()
     {
-        if (op != -1)
+        if (!c || op != -1)
             return;
 
         QCA_logTextMessage(QStringLiteral("sasl[%1]: c->tryAgain()").arg(q->objectName()), Logger::Information);
@@ -1674,7 +1706,9 @@ public:
                 actionTrigger.start();
         }
 
-        if (a.type == Action::ClientStarted) {
+        if (a.type == Action::InitError) {
+            emit q->error();
+        } else if (a.type == Action::ClientStarted) {
             emit q->clientStarted(a.haveInit, a.stepData);
         } else if (a.type == Action::NextStep) {
             emit q->nextStep(a.stepData);
@@ -1699,6 +1733,8 @@ public:
 
     void update()
     {
+        if (!c)
+            return;
         // defer writes while authenticating
         if (!authed) {
             QCA_logTextMessage(
@@ -1913,7 +1949,7 @@ SASL::Error SASL::errorCode() const
 
 SASL::AuthCondition SASL::authCondition() const
 {
-    return d->c->authCondition();
+    return d->c ? d->c->authCondition() : SASL::NoMechanism;
 }
 
 void SASL::setConstraints(AuthFlags f, SecurityLevel s)
@@ -1953,12 +1989,12 @@ void SASL::setExternalSSF(int strength)
 
 bool SASL::supportsChannelBinding() const
 {
-    return d->c->supportsChannelBinding();
+    return d->c && d->c->supportsChannelBinding();
 }
 
 bool SASL::setChannelBinding(const QString &type, const QByteArray &data, bool critical)
 {
-    if (type.isEmpty() || data.isEmpty() || !d->c->supportsChannelBinding() ||
+    if (!d->c || type.isEmpty() || data.isEmpty() || !d->c->supportsChannelBinding() ||
         !d->c->setChannelBinding(type, data, critical)) {
         return false;
     }
@@ -2031,28 +2067,32 @@ void SASL::setUsername(const QString &user)
 {
     d->set_username = true;
     d->username     = user;
-    d->c->setClientParams(&user, nullptr, nullptr, nullptr);
+    if (d->c)
+        d->c->setClientParams(&user, nullptr, nullptr, nullptr);
 }
 
 void SASL::setAuthzid(const QString &authzid)
 {
     d->set_authzid = true;
     d->authzid     = authzid;
-    d->c->setClientParams(nullptr, &authzid, nullptr, nullptr);
+    if (d->c)
+        d->c->setClientParams(nullptr, &authzid, nullptr, nullptr);
 }
 
 void SASL::setPassword(const SecureArray &pass)
 {
     d->set_password = true;
     d->password     = pass;
-    d->c->setClientParams(nullptr, nullptr, &pass, nullptr);
+    if (d->c)
+        d->c->setClientParams(nullptr, nullptr, &pass, nullptr);
 }
 
 void SASL::setRealm(const QString &realm)
 {
     d->set_realm = true;
     d->realm     = realm;
-    d->c->setClientParams(nullptr, nullptr, nullptr, &realm);
+    if (d->c)
+        d->c->setClientParams(nullptr, nullptr, nullptr, &realm);
 }
 
 void SASL::continueAfterParams()
@@ -2072,17 +2112,17 @@ QString SASL::mechanism() const
 
 QStringList SASL::mechanismList() const
 {
-    return d->c->mechlist();
+    return d->c ? d->c->mechlist() : QStringList();
 }
 
 QStringList SASL::realmList() const
 {
-    return d->c->realmlist();
+    return d->c ? d->c->realmlist() : QStringList();
 }
 
 int SASL::ssf() const
 {
-    return d->c->ssf();
+    return d->c ? d->c->ssf() : 0;
 }
 
 int SASL::bytesAvailable() const
@@ -2097,6 +2137,8 @@ int SASL::bytesOutgoingAvailable() const
 
 void SASL::write(const QByteArray &a)
 {
+    if (!d->c)
+        return;
     d->out.append(a);
     d->layer.addPlain(a.size());
     d->update();
@@ -2111,6 +2153,8 @@ QByteArray SASL::read()
 
 void SASL::writeIncoming(const QByteArray &a)
 {
+    if (!d->c)
+        return;
     d->from_net.append(a);
     d->update();
 }

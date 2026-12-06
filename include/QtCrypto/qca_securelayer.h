@@ -285,6 +285,8 @@ public:
    should be avoided due to known security problems.
 
    \ingroup UserAPI
+   \note If no provider context can be created, starting the protocol reports
+   ErrorInit via the error() signal. No application data is processed.
 */
 class QCA_EXPORT TLS : public SecureLayer, public Algorithm
 {
@@ -1002,6 +1004,8 @@ private:
 
    \ingroup UserAPI
 
+   \note If no provider context can be created, starting the protocol reports
+   ErrorInit via the error() signal. No application data is processed.
 */
 class QCA_EXPORT SASL : public SecureLayer, public Algorithm
 {
