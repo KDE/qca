@@ -28,6 +28,7 @@
 
 #include <QTest>
 #include <QtCrypto>
+#include <qcaprovider.h>
 
 #ifdef QT_STATICPLUGIN
 #include "import_plugins.h"
@@ -512,8 +513,10 @@ void CipherUnitTest::aes128_gcm()
             QVERIFY(forwardCipher.ok());
             update += QCA::arrayToHex(forwardCipher.final().toByteArray());
             authTag = forwardCipher.tag();
-            QEXPECT_FAIL("wrongtag", "It's OK", Continue);
-            QCOMPARE(QCA::arrayToHex(authTag.toByteArray()), tag);
+            if (QByteArray(QTest::currentDataTag()) == QByteArrayLiteral("wrongtag"))
+                QVERIFY(QCA::arrayToHex(authTag.toByteArray()) != tag);
+            else
+                QCOMPARE(QCA::arrayToHex(authTag.toByteArray()), tag);
             QCOMPARE(update, payload);
             QVERIFY(forwardCipher.ok());
 
@@ -529,11 +532,15 @@ void CipherUnitTest::aes128_gcm()
             update = QCA::arrayToHex(reverseCipher.update(QCA::hexToArray(payload)).toByteArray());
             QVERIFY(reverseCipher.ok());
             QCOMPARE(update, plainText.left(update.size()));
-            update += QCA::arrayToHex(reverseCipher.final().toByteArray());
-            QEXPECT_FAIL("wrongtag", "It's OK", Continue);
-            QCOMPARE(update, plainText);
-            QEXPECT_FAIL("wrongtag", "It's OK", Continue);
-            QVERIFY(reverseCipher.ok());
+            const auto final = reverseCipher.final();
+            if (QByteArray(QTest::currentDataTag()) == QByteArrayLiteral("wrongtag")) {
+                QVERIFY(!reverseCipher.ok());
+                QVERIFY(final.isEmpty());
+            } else {
+                QVERIFY(reverseCipher.ok());
+                update += QCA::arrayToHex(final.toByteArray());
+                QCOMPARE(update, plainText);
+            }
         }
     }
     if (!anyProviderTested)
@@ -1002,8 +1009,10 @@ void CipherUnitTest::aes192_gcm()
             QVERIFY(forwardCipher.ok());
             update += QCA::arrayToHex(forwardCipher.final().toByteArray());
             authTag = forwardCipher.tag();
-            QEXPECT_FAIL("wrongtag", "It's OK", Continue);
-            QCOMPARE(QCA::arrayToHex(authTag.toByteArray()), tag);
+            if (QByteArray(QTest::currentDataTag()) == QByteArrayLiteral("wrongtag"))
+                QVERIFY(QCA::arrayToHex(authTag.toByteArray()) != tag);
+            else
+                QCOMPARE(QCA::arrayToHex(authTag.toByteArray()), tag);
             QCOMPARE(update, payload);
             QVERIFY(forwardCipher.ok());
 
@@ -1019,11 +1028,15 @@ void CipherUnitTest::aes192_gcm()
             update = QCA::arrayToHex(reverseCipher.update(QCA::hexToArray(payload)).toByteArray());
             QVERIFY(reverseCipher.ok());
             QCOMPARE(update, plainText.left(update.size()));
-            update += QCA::arrayToHex(reverseCipher.final().toByteArray());
-            QEXPECT_FAIL("wrongtag", "It's OK", Continue);
-            QCOMPARE(update, plainText);
-            QEXPECT_FAIL("wrongtag", "It's OK", Continue);
-            QVERIFY(reverseCipher.ok());
+            const auto final = reverseCipher.final();
+            if (QByteArray(QTest::currentDataTag()) == QByteArrayLiteral("wrongtag")) {
+                QVERIFY(!reverseCipher.ok());
+                QVERIFY(final.isEmpty());
+            } else {
+                QVERIFY(reverseCipher.ok());
+                update += QCA::arrayToHex(final.toByteArray());
+                QCOMPARE(update, plainText);
+            }
         }
     }
     if (!anyProviderTested)
@@ -1532,8 +1545,10 @@ void CipherUnitTest::aes256_gcm()
             QVERIFY(forwardCipher.ok());
             update += QCA::arrayToHex(forwardCipher.final().toByteArray());
             authTag = forwardCipher.tag();
-            QEXPECT_FAIL("wrongtag", "It's OK", Continue);
-            QCOMPARE(QCA::arrayToHex(authTag.toByteArray()), tag);
+            if (QByteArray(QTest::currentDataTag()) == QByteArrayLiteral("wrongtag"))
+                QVERIFY(QCA::arrayToHex(authTag.toByteArray()) != tag);
+            else
+                QCOMPARE(QCA::arrayToHex(authTag.toByteArray()), tag);
             QCOMPARE(update, payload);
             QVERIFY(forwardCipher.ok());
 
@@ -1549,11 +1564,15 @@ void CipherUnitTest::aes256_gcm()
             update = QCA::arrayToHex(reverseCipher.update(QCA::hexToArray(payload)).toByteArray());
             QVERIFY(reverseCipher.ok());
             QCOMPARE(update, plainText.left(update.size()));
-            update += QCA::arrayToHex(reverseCipher.final().toByteArray());
-            QEXPECT_FAIL("wrongtag", "It's OK", Continue);
-            QCOMPARE(update, plainText);
-            QEXPECT_FAIL("wrongtag", "It's OK", Continue);
-            QVERIFY(reverseCipher.ok());
+            const auto final = reverseCipher.final();
+            if (QByteArray(QTest::currentDataTag()) == QByteArrayLiteral("wrongtag")) {
+                QVERIFY(!reverseCipher.ok());
+                QVERIFY(final.isEmpty());
+            } else {
+                QVERIFY(reverseCipher.ok());
+                update += QCA::arrayToHex(final.toByteArray());
+                QCOMPARE(update, plainText);
+            }
         }
     }
     if (!anyProviderTested)
@@ -3081,6 +3100,72 @@ void CipherUnitTest::cast5()
     }
     if (!anyProviderTested)
         qWarning() << "NONE of the providers supports CAST5:" << providersToTest;
+}
+
+void CipherUnitTest::unsupportedContext()
+{
+    const QString missing = QStringLiteral("qca-test-unsupported");
+    QVERIFY(!QCA::isSupported("qca-test-unsupported-cbc"));
+    QCA::Cipher cipher(missing, QCA::Cipher::CBC, QCA::Cipher::NoPadding, QCA::Decode);
+    QVERIFY(!cipher.context());
+    QVERIFY(!cipher.ok());
+    QCOMPARE(cipher.direction(), QCA::Decode);
+    QCOMPARE(cipher.blockSize(), 0);
+    QVERIFY(!cipher.validKeyLength(0));
+    QVERIFY(!cipher.validKeyLength(16));
+    QVERIFY(cipher.tag().isEmpty());
+    QVERIFY(cipher.final().isEmpty());
+    QVERIFY(!cipher.ok());
+    cipher.setup(QCA::Encode, QCA::SymmetricKey(QCA::SecureArray(16)), QCA::InitializationVector(QCA::SecureArray(16)));
+    QCA::Cipher copy(cipher);
+    QVERIFY(copy.update(QByteArray("data")).isEmpty());
+    QVERIFY(copy.final().isEmpty());
+    QVERIFY(!copy.ok());
+    QVERIFY(cipher.process(QByteArray("data")).isEmpty());
+    QVERIFY(!cipher.ok());
+
+    // Simulate a provider that reports failure but leaves output behind.
+    // Finalization must not run or restore success after that failure.
+    class FailingContext : public QCA::CipherContext
+    {
+    public:
+        FailingContext() : CipherContext(QCA::defaultProvider(), QStringLiteral("test-cbc")) {}
+        QCA::Provider::Context *clone() const override { return new FailingContext; }
+        void setup(QCA::Direction, const QCA::SymmetricKey &, const QCA::InitializationVector &,
+                   const QCA::AuthTag &) override {}
+        QCA::KeyLength keyLength() const override { return QCA::KeyLength(16, 16, 1); }
+        int blockSize() const override { return 16; }
+        QCA::AuthTag tag() const override { return QCA::AuthTag(16); }
+        bool update(const QCA::SecureArray &, QCA::SecureArray *out) override
+        {
+            *out = QCA::SecureArray("failed output");
+            return false;
+        }
+        bool final(QCA::SecureArray *out) override
+        {
+            *out = QCA::SecureArray("unexpected final output");
+            return true;
+        }
+    };
+
+    cipher.change(new FailingContext);
+    cipher.clear();
+    QVERIFY(cipher.ok());
+    QVERIFY(cipher.update(QByteArray("data")).isEmpty());
+    QVERIFY(!cipher.ok());
+    QVERIFY(cipher.update(QByteArray("more")).isEmpty());
+    QVERIFY(cipher.final().isEmpty());
+    QVERIFY(!cipher.ok());
+    QVERIFY(cipher.tag().isEmpty());
+
+    if (QCA::isSupported("aes128-cbc")) {
+        QCA::Cipher supported(QStringLiteral("aes128"), QCA::Cipher::CBC, QCA::Cipher::NoPadding);
+        QVERIFY(!supported.ok());
+        QVERIFY(supported.final().isEmpty());
+        supported.setup(QCA::Encode, QCA::SymmetricKey(QCA::SecureArray(16)), QCA::InitializationVector(QCA::SecureArray(16)));
+        QVERIFY(supported.process(QByteArray(16, 'a')).size() == 16);
+        QVERIFY(supported.ok());
+    }
 }
 
 QTEST_MAIN(CipherUnitTest)

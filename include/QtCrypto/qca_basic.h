@@ -207,6 +207,9 @@ else
    For more information on hashing algorithms, see \ref hashing.
 
    \ingroup UserAPI
+   \note If the requested algorithm has no provider context, computation returns an
+   empty result. Check availability before use and do not treat an empty digest
+   as a successful hash.
 */
 class QCA_EXPORT Hash : public Algorithm, public BufferedComputation
 {
@@ -616,6 +619,11 @@ private:
    or "aes256-cbc").
 
    \ingroup UserAPI
+   \note Without a provider context, blockSize() returns zero, tag() is empty and
+   keyLength() describes an empty range (minimum greater than maximum).
+   An unconfigured or unsupported cipher has ok() == false. Failed update()
+   or final() calls return no output and remain failed until setup() or clear().
+   Previously returned streaming output cannot be revoked.
 */
 
 class QCA_EXPORT Cipher : public Algorithm, public Filter
@@ -863,6 +871,9 @@ private:
    "HMAC: Keyed-Hashing for Message Authentication"
 
    \ingroup UserAPI
+   \note If no provider context is available, computation returns an empty result
+   and keyLength() describes an empty range (minimum greater than maximum).
+   Check availability and the expected MAC length before accepting a result.
 */
 class QCA_EXPORT MessageAuthenticationCode : public Algorithm, public BufferedComputation
 {
@@ -989,6 +1000,8 @@ private:
 
    \ingroup UserAPI
 
+   \note If no provider context is available, makeKey() returns an empty key and
+   the timed overload sets the iteration count to zero when supplied.
 */
 class QCA_EXPORT KeyDerivationFunction : public Algorithm
 {
@@ -1136,6 +1149,7 @@ public:
    as specified in RFC5869.
 
    \ingroup UserAPI
+   \note If no provider context is available, makeKey() returns an empty key.
 */
 class QCA_EXPORT HKDF : public Algorithm
 {

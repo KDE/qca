@@ -39,6 +39,7 @@ class KDFUnitTest : public QObject
 private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
+    void unsupportedContext();
     void pbkdf1md2Tests_data();
     void pbkdf1md2Tests();
     void pbkdf1sha1Tests_data();
@@ -758,6 +759,25 @@ void KDFUnitTest::portableHmacKdfs()
     }
     if (!tested)
         QSKIP("No SHA-256 HMAC provider");
+}
+
+void KDFUnitTest::unsupportedContext()
+{
+    const QString missing = QStringLiteral("qca-test-unsupported");
+    const QCA::SecureArray secret("secret");
+    const QCA::InitializationVector salt(QCA::SecureArray("12345678"));
+    QCA::PBKDF1 pbkdf1(missing);
+    QCA::PBKDF2 pbkdf2(missing);
+    QCA::HKDF hkdf(missing);
+    QVERIFY(!pbkdf1.context());
+    QVERIFY(!pbkdf2.context());
+    QVERIFY(!hkdf.context());
+    QVERIFY(pbkdf1.makeKey(secret, salt, 16, 1u).isEmpty());
+    QVERIFY(pbkdf2.makeKey(secret, salt, 16, 1u).isEmpty());
+    unsigned iterations = 123;
+    QVERIFY(pbkdf2.makeKey(secret, salt, 16, 10, &iterations).isEmpty());
+    QCOMPARE(iterations, 0u);
+    QVERIFY(hkdf.makeKey(secret, salt, QCA::InitializationVector(), 16).isEmpty());
 }
 
 QTEST_MAIN(KDFUnitTest)

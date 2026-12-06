@@ -37,6 +37,7 @@ class MACUnitTest : public QObject
 private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
+    void unsupportedContext();
     void HMACMD5();
     void HMACSHA1();
     void HMACSHA256();
@@ -671,6 +672,23 @@ void MACUnitTest::HMACRMD160()
                      QStringLiteral("69ea60798d71616cce5fd0871e23754cd75d5a0a"));
         }
     }
+}
+
+void MACUnitTest::unsupportedContext()
+{
+    const QString missing = QStringLiteral("hmac(qca-test-unsupported)");
+    QVERIFY(!QCA::isSupported("hmac(qca-test-unsupported)"));
+    QCA::MessageAuthenticationCode mac(missing, QCA::SymmetricKey(QCA::SecureArray(16)));
+    QVERIFY(!mac.context());
+    QVERIFY(!mac.validKeyLength(0));
+    QVERIFY(!mac.validKeyLength(16));
+    QVERIFY(mac.keyLength().minimum() > mac.keyLength().maximum());
+    QCA::MessageAuthenticationCode copy(mac);
+    copy.setup(QCA::SymmetricKey(QCA::SecureArray(16)));
+    copy.update(QByteArray("data"));
+    QVERIFY(copy.final().isEmpty());
+    QVERIFY(copy.final().isEmpty());
+    QVERIFY(mac.process(QByteArray("data")).isEmpty());
 }
 
 QTEST_MAIN(MACUnitTest)

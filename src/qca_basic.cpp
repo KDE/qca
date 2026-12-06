@@ -201,12 +201,14 @@ QString Hash::type() const
 
 void Hash::clear()
 {
-    static_cast<HashContext *>(context())->clear();
+    if (auto *ctx = static_cast<HashContext *>(context()))
+        ctx->clear();
 }
 
 void Hash::update(const MemoryRegion &a)
 {
-    static_cast<HashContext *>(context())->update(a);
+    if (auto *ctx = static_cast<HashContext *>(context()))
+        ctx->update(a);
 }
 
 void Hash::update(const QByteArray &a)
@@ -252,7 +254,8 @@ void Hash::update(QIODevice *file)
 
 MemoryRegion Hash::final()
 {
-    return static_cast<HashContext *>(context())->final();
+    auto *ctx = static_cast<HashContext *>(context());
+    return ctx ? ctx->final() : MemoryRegion();
 }
 
 MemoryRegion Hash::hash(const MemoryRegion &a)
@@ -279,7 +282,9 @@ public:
     InitializationVector iv;
     AuthTag              tag;
 
-    bool ok, done;
+    bool configured = false;
+    bool ok         = false;
+    bool done       = true;
 };
 
 Cipher::Cipher(const QString              &type,
@@ -295,6 +300,7 @@ Cipher::Cipher(const QString              &type,
     d->type = type;
     d->mode = mode;
     d->pad  = pad;
+    d->dir  = dir;
     if (!key.isEmpty())
         setup(dir, key, iv);
 }
@@ -313,6 +319,7 @@ Cipher::Cipher(const QString              &type,
     d->type = type;
     d->mode = mode;
     d->pad  = pad;
+    d->dir  = dir;
     d->tag  = tag;
     if (!key.isEmpty())
         setup(dir, key, iv, tag);
@@ -364,51 +371,59 @@ Direction Cipher::direction() const
 
 KeyLength Cipher::keyLength() const
 {
-    return static_cast<const CipherContext *>(context())->keyLength();
+    const auto *ctx = static_cast<const CipherContext *>(context());
+    return ctx ? ctx->keyLength() : KeyLength(1, 0, 1);
 }
 
 bool Cipher::validKeyLength(int n) const
 {
     const KeyLength len = keyLength();
-    return ((n >= len.minimum()) && (n <= len.maximum()) && (n % len.multiple() == 0));
+    return len.multiple() > 0 && n >= len.minimum() && n <= len.maximum() && n % len.multiple() == 0;
 }
 
 int Cipher::blockSize() const
 {
-    return static_cast<const CipherContext *>(context())->blockSize();
+    const auto *ctx = static_cast<const CipherContext *>(context());
+    return ctx ? ctx->blockSize() : 0;
 }
 
 AuthTag Cipher::tag() const
 {
-    return static_cast<const CipherContext *>(context())->tag();
+    const auto *ctx = static_cast<const CipherContext *>(context());
+    return d->ok && ctx ? ctx->tag() : AuthTag();
 }
 
 void Cipher::clear()
 {
-    d->done  = false;
-    auto ctx = static_cast<CipherContext *>(context());
-    if (ctx) { // Can be called from constructor. So we need an explicit check
+    auto *ctx = static_cast<CipherContext *>(context());
+    d->ok     = ctx && d->configured;
+    d->done   = !d->ok;
+    if (d->ok)
         ctx->setup(d->dir, d->key, d->iv, d->tag);
-    }
 }
 
 MemoryRegion Cipher::update(const MemoryRegion &a)
 {
     SecureArray out;
-    if (d->done)
+    if (d->done || !d->ok)
         return out;
-    auto ctx = static_cast<CipherContext *>(context());
-    d->ok    = ctx && ctx->update(a, &out);
+    auto *ctx = static_cast<CipherContext *>(context());
+    d->ok = ctx && ctx->update(a, &out);
+    if (!d->ok)
+        out.clear();
     return out;
 }
 
 MemoryRegion Cipher::final()
 {
     SecureArray out;
-    if (d->done)
+    if (d->done || !d->ok)
         return out;
     d->done = true;
-    d->ok   = static_cast<CipherContext *>(context())->final(&out);
+    auto *ctx = static_cast<CipherContext *>(context());
+    d->ok = ctx && ctx->final(&out);
+    if (!d->ok)
+        out.clear();
     return out;
 }
 
@@ -424,10 +439,11 @@ void Cipher::setup(Direction dir, const SymmetricKey &key, const InitializationV
 
 void Cipher::setup(Direction dir, const SymmetricKey &key, const InitializationVector &iv, const AuthTag &tag)
 {
-    d->dir = dir;
-    d->key = key;
-    d->iv  = iv;
-    d->tag = tag;
+    d->dir        = dir;
+    d->key        = key;
+    d->iv         = iv;
+    d->tag        = tag;
+    d->configured = true;
     clear();
 }
 
@@ -535,33 +551,38 @@ QString MessageAuthenticationCode::type() const
 
 KeyLength MessageAuthenticationCode::keyLength() const
 {
-    return static_cast<const MACContext *>(context())->keyLength();
+    const auto *ctx = static_cast<const MACContext *>(context());
+    return ctx ? ctx->keyLength() : KeyLength(1, 0, 1);
 }
 
 bool MessageAuthenticationCode::validKeyLength(int n) const
 {
     const KeyLength len = keyLength();
-    return ((n >= len.minimum()) && (n <= len.maximum()) && (n % len.multiple() == 0));
+    return len.multiple() > 0 && n >= len.minimum() && n <= len.maximum() && n % len.multiple() == 0;
 }
 
 void MessageAuthenticationCode::clear()
 {
     d->done = false;
-    static_cast<MACContext *>(context())->setup(d->key);
+    d->buf = MemoryRegion();
+    if (auto *ctx = static_cast<MACContext *>(context()))
+        ctx->setup(d->key);
 }
 
 void MessageAuthenticationCode::update(const MemoryRegion &a)
 {
     if (d->done)
         return;
-    static_cast<MACContext *>(context())->update(a);
+    if (auto *ctx = static_cast<MACContext *>(context()))
+        ctx->update(a);
 }
 
 MemoryRegion MessageAuthenticationCode::final()
 {
     if (!d->done) {
         d->done = true;
-        static_cast<MACContext *>(context())->final(&d->buf);
+        if (auto *ctx = static_cast<MACContext *>(context()))
+            ctx->final(&d->buf);
     }
     return d->buf;
 }
@@ -600,7 +621,8 @@ SymmetricKey KeyDerivationFunction::makeKey(const SecureArray          &secret,
                                             unsigned int                keyLength,
                                             unsigned int                iterationCount)
 {
-    return static_cast<KDFContext *>(context())->makeKey(secret, salt, keyLength, iterationCount);
+    auto *ctx = static_cast<KDFContext *>(context());
+    return ctx ? ctx->makeKey(secret, salt, keyLength, iterationCount) : SymmetricKey();
 }
 
 SymmetricKey KeyDerivationFunction::makeKey(const SecureArray          &secret,
@@ -609,7 +631,13 @@ SymmetricKey KeyDerivationFunction::makeKey(const SecureArray          &secret,
                                             int                         msecInterval,
                                             unsigned int               *iterationCount)
 {
-    return static_cast<KDFContext *>(context())->makeKey(secret, salt, keyLength, msecInterval, iterationCount);
+    auto *ctx = static_cast<KDFContext *>(context());
+    if (!ctx) {
+        if (iterationCount)
+            *iterationCount = 0;
+        return {};
+    }
+    return ctx->makeKey(secret, salt, keyLength, msecInterval, iterationCount);
 }
 
 QString KeyDerivationFunction::withAlgorithm(const QString &kdfType, const QString &algType)
@@ -645,7 +673,8 @@ SymmetricKey HKDF::makeKey(const SecureArray          &secret,
                            const InitializationVector &info,
                            unsigned int                keyLength)
 {
-    return static_cast<HKDFContext *>(context())->makeKey(secret, salt, info, keyLength);
+    auto *ctx = static_cast<HKDFContext *>(context());
+    return ctx ? ctx->makeKey(secret, salt, info, keyLength) : SymmetricKey();
 }
 
 //----------------------------------------------------------------------------
