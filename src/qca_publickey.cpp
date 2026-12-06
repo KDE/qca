@@ -316,6 +316,8 @@ template<typename T, typename G, typename I>
 T getKey(const QString &provider, const I &in, const SecureArray &passphrase, ConvertResult *result)
 {
     T k;
+    if (result)
+        *result = ErrorDecode;
 
     // single
     if (!provider.isEmpty()) {
@@ -631,7 +633,8 @@ QList<PKey::Type> PKey::supportedIOTypes(const QString &provider)
 
 bool PKey::isNull() const
 {
-    return (!context() ? true : false);
+    const auto *ctx = static_cast<const PKeyContext *>(context());
+    return !ctx || !ctx->key() || ctx->key()->isNull();
 }
 
 PKey::Type PKey::type() const
@@ -643,27 +646,35 @@ PKey::Type PKey::type() const
 
 int PKey::bitSize() const
 {
-    return static_cast<const PKeyContext *>(context())->key()->bits();
+    return isNull() ? 0 : static_cast<const PKeyContext *>(context())->key()->bits();
 }
 
 bool PKey::isRSA() const
 {
-    return (type() == RSA);
+    const auto *ctx = static_cast<const PKeyContext *>(context());
+    const auto *key = ctx ? ctx->key() : nullptr;
+    return key && !key->isNull() && key->type() == RSA;
 }
 
 bool PKey::isDSA() const
 {
-    return (type() == DSA);
+    const auto *ctx = static_cast<const PKeyContext *>(context());
+    const auto *key = ctx ? ctx->key() : nullptr;
+    return key && !key->isNull() && key->type() == DSA;
 }
 
 bool PKey::isDH() const
 {
-    return (type() == DH);
+    const auto *ctx = static_cast<const PKeyContext *>(context());
+    const auto *key = ctx ? ctx->key() : nullptr;
+    return key && !key->isNull() && key->type() == DH;
 }
 
 bool PKey::isEd25519() const
 {
-    return !isNull() && type() == Ed25519;
+    const auto *ctx = static_cast<const PKeyContext *>(context());
+    const auto *key = ctx ? ctx->key() : nullptr;
+    return key && !key->isNull() && key->type() == Ed25519;
 }
 
 bool PKey::isPublic() const
@@ -682,7 +693,7 @@ bool PKey::isPrivate() const
 
 bool PKey::canExport() const
 {
-    return static_cast<const PKeyContext *>(context())->key()->canExport();
+    return !isNull() && static_cast<const PKeyContext *>(context())->key()->canExport();
 }
 
 bool PKey::canKeyAgree() const
@@ -759,10 +770,12 @@ bool PKey::operator==(const PKey &a) const
     if (isNull() || a.isNull() || type() != a.type())
         return false;
 
-    if (a.isPrivate())
-        return (toPrivateKey().toDER() == a.toPrivateKey().toDER());
-    else
-        return (toPublicKey().toDER() == a.toPublicKey().toDER());
+    if (a.isPrivate()) {
+        const auto der = toPrivateKey().toDER();
+        return !der.isEmpty() && der == a.toPrivateKey().toDER();
+    }
+    const auto der = toPublicKey().toDER();
+    return !der.isEmpty() && der == a.toPublicKey().toDER();
 }
 
 bool PKey::operator!=(const PKey &a) const
@@ -840,8 +853,9 @@ bool PublicKey::canVerify() const
 int PublicKey::maximumEncryptSize(EncryptionAlgorithm alg) const
 {
     const PKeyContext *ctx = qobject_cast<const PKeyContext *>(context());
-    if (ctx)
-        return ctx->key()->maximumEncryptSize(alg);
+    auto *key = ctx ? ctx->key() : nullptr;
+    if (key && !key->isNull())
+        return key->maximumEncryptSize(alg);
     else
         return -1;
 }
@@ -849,8 +863,9 @@ int PublicKey::maximumEncryptSize(EncryptionAlgorithm alg) const
 SecureArray PublicKey::encrypt(const SecureArray &a, EncryptionAlgorithm alg)
 {
     PKeyContext *ctx = qobject_cast<PKeyContext *>(context());
-    if (ctx)
-        return ctx->key()->encrypt(a, alg);
+    auto *key = ctx ? ctx->key() : nullptr;
+    if (key && !key->isNull())
+        return key->encrypt(a, alg);
     else
         return SecureArray();
 }
@@ -858,10 +873,12 @@ SecureArray PublicKey::encrypt(const SecureArray &a, EncryptionAlgorithm alg)
 bool PublicKey::decrypt(const SecureArray &in, SecureArray *out, EncryptionAlgorithm alg)
 {
     PKeyContext *ctx = qobject_cast<PKeyContext *>(context());
-    if (ctx)
-        return ctx->key()->decrypt(in, out, alg);
-    else
-        return false;
+    auto *key = ctx ? ctx->key() : nullptr;
+    if (key && !key->isNull())
+        return key->decrypt(in, out, alg);
+    if (out)
+        out->clear();
+    return false;
 }
 
 void PublicKey::startVerify(SignatureAlgorithm alg, SignatureFormat format)
@@ -869,23 +886,26 @@ void PublicKey::startVerify(SignatureAlgorithm alg, SignatureFormat format)
     if (isDSA() && format == DefaultFormat)
         format = IEEE_1363;
     PKeyContext *ctx = qobject_cast<PKeyContext *>(context());
-    if (ctx)
-        ctx->key()->startVerify(alg, format);
+    auto *key = ctx ? ctx->key() : nullptr;
+    if (key && !key->isNull())
+        key->startVerify(alg, format);
 }
 
 void PublicKey::update(const MemoryRegion &a)
 {
     PKeyContext *ctx = qobject_cast<PKeyContext *>(context());
-    if (ctx) {
-        ctx->key()->update(a);
+    auto *key = ctx ? ctx->key() : nullptr;
+    if (key && !key->isNull()) {
+        key->update(a);
     }
 }
 
 bool PublicKey::validSignature(const QByteArray &sig)
 {
     PKeyContext *ctx = qobject_cast<PKeyContext *>(context());
-    if (ctx)
-        return ctx->key()->endVerify(sig);
+    auto *key = ctx ? ctx->key() : nullptr;
+    if (key && !key->isNull())
+        return key->endVerify(sig);
     return false;
 }
 
@@ -903,6 +923,8 @@ QByteArray PublicKey::toDER() const
 {
     QByteArray         out;
     const PKeyContext *cur = static_cast<const PKeyContext *>(context());
+    if (isNull())
+        return out;
     Provider          *p   = providerForIOType(type(), cur);
     if (!p)
         return out;
@@ -921,7 +943,7 @@ QString PublicKey::toPEM() const
 {
     QString            out;
     const PKeyContext *cur = static_cast<const PKeyContext *>(context());
-    if (!cur)
+    if (isNull())
         return out;
     Provider *p = providerForIOType(type(), cur);
     if (!p)
@@ -939,7 +961,8 @@ QString PublicKey::toPEM() const
 
 bool PublicKey::toPEMFile(const QString &fileName) const
 {
-    return stringToFile(fileName, toPEM());
+    const auto pem = toPEM();
+    return !pem.isEmpty() && stringToFile(fileName, pem);
 }
 
 PublicKey PublicKey::fromDER(const QByteArray &a, ConvertResult *result, const QString &provider)
@@ -1027,16 +1050,25 @@ bool PrivateKey::canSign() const
 
 int PrivateKey::maximumEncryptSize(EncryptionAlgorithm alg) const
 {
+    if (isNull())
+        return -1;
     return static_cast<const PKeyContext *>(context())->key()->maximumEncryptSize(alg);
 }
 
 bool PrivateKey::decrypt(const SecureArray &in, SecureArray *out, EncryptionAlgorithm alg)
 {
+    if (isNull()) {
+        if (out)
+            out->clear();
+        return false;
+    }
     return static_cast<PKeyContext *>(context())->key()->decrypt(in, out, alg);
 }
 
 SecureArray PrivateKey::encrypt(const SecureArray &a, EncryptionAlgorithm alg)
 {
+    if (isNull())
+        return {};
     return static_cast<PKeyContext *>(context())->key()->encrypt(a, alg);
 }
 
@@ -1044,16 +1076,20 @@ void PrivateKey::startSign(SignatureAlgorithm alg, SignatureFormat format)
 {
     if (isDSA() && format == DefaultFormat)
         format = IEEE_1363;
-    static_cast<PKeyContext *>(context())->key()->startSign(alg, format);
+    if (!isNull())
+        static_cast<PKeyContext *>(context())->key()->startSign(alg, format);
 }
 
 void PrivateKey::update(const MemoryRegion &a)
 {
-    static_cast<PKeyContext *>(context())->key()->update(a);
+    if (!isNull())
+        static_cast<PKeyContext *>(context())->key()->update(a);
 }
 
 QByteArray PrivateKey::signature()
 {
+    if (isNull())
+        return {};
     return static_cast<PKeyContext *>(context())->key()->endSign();
 }
 
@@ -1083,6 +1119,8 @@ SecureArray PrivateKey::toDER(const SecureArray &passphrase, PBEAlgorithm pbe) c
     if (pbe == PBEDefault)
         pbe = get_pbe_default();
     const PKeyContext *cur = static_cast<const PKeyContext *>(context());
+    if (isNull())
+        return out;
     Provider          *p   = providerForPBE(pbe, type(), cur);
     if (!p)
         return out;
@@ -1090,7 +1128,7 @@ SecureArray PrivateKey::toDER(const SecureArray &passphrase, PBEAlgorithm pbe) c
         out = cur->privateToDER(passphrase, pbe);
     } else {
         PKeyContext *pk = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), p));
-        if (pk->importKey(cur->key()))
+        if (pk && pk->importKey(cur->key()))
             out = pk->privateToDER(passphrase, pbe);
         delete pk;
     }
@@ -1103,6 +1141,8 @@ QString PrivateKey::toPEM(const SecureArray &passphrase, PBEAlgorithm pbe) const
     if (pbe == PBEDefault)
         pbe = get_pbe_default();
     const PKeyContext *cur = static_cast<const PKeyContext *>(context());
+    if (isNull())
+        return out;
     Provider          *p   = providerForPBE(pbe, type(), cur);
     if (!p)
         return out;
@@ -1110,7 +1150,7 @@ QString PrivateKey::toPEM(const SecureArray &passphrase, PBEAlgorithm pbe) const
         out = cur->privateToPEM(passphrase, pbe);
     } else {
         PKeyContext *pk = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), p));
-        if (pk->importKey(cur->key()))
+        if (pk && pk->importKey(cur->key()))
             out = pk->privateToPEM(passphrase, pbe);
         delete pk;
     }
@@ -1119,7 +1159,8 @@ QString PrivateKey::toPEM(const SecureArray &passphrase, PBEAlgorithm pbe) const
 
 bool PrivateKey::toPEMFile(const QString &fileName, const SecureArray &passphrase, PBEAlgorithm pbe) const
 {
-    return stringToFile(fileName, toPEM(passphrase, pbe));
+    const auto pem = toPEM(passphrase, pbe);
+    return !pem.isEmpty() && stringToFile(fileName, pem);
 }
 
 PrivateKey
@@ -1157,6 +1198,7 @@ class KeyGenerator::Private : public QObject
 public:
     KeyGenerator *parent;
     bool          blocking, wasBlocking;
+    bool          failurePending = false;
     PrivateKey    key;
     DLGroup       group;
 
@@ -1180,7 +1222,25 @@ public:
         delete dc;
     }
 
+    void unavailable()
+    {
+        delete k;
+        k = nullptr;
+        delete dest;
+        dest = nullptr;
+        if (!blocking) {
+            failurePending = true;
+            QMetaObject::invokeMethod(this, "finishUnavailable", Qt::QueuedConnection);
+        }
+    }
+
 public Q_SLOTS:
+    void finishUnavailable()
+    {
+        failurePending = false;
+        emit parent->finished();
+    }
+
     void done()
     {
         if (!k->isNull()) {
@@ -1243,7 +1303,7 @@ void KeyGenerator::setBlockingEnabled(bool b)
 
 bool KeyGenerator::isBusy() const
 {
-    return (d->k ? true : false);
+    return d->k || d->dc || d->failurePending;
 }
 
 PrivateKey KeyGenerator::createRSA(int bits, int exp, const QString &provider)
@@ -1254,9 +1314,15 @@ PrivateKey KeyGenerator::createRSA(int bits, int exp, const QString &provider)
     d->key         = PrivateKey();
     d->wasBlocking = d->blocking;
     d->k           = static_cast<RSAContext *>(getContext(QStringLiteral("rsa"), provider));
-    if (!d->k)
+    if (!d->k) {
+        d->unavailable();
         return PrivateKey();
+    }
     d->dest = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), d->k->provider()));
+    if (!d->dest) {
+        d->unavailable();
+        return PrivateKey();
+    }
 
     if (!d->blocking) {
         d->k->moveToThread(thread());
@@ -1279,13 +1345,14 @@ PrivateKey KeyGenerator::createEd25519(const QString &provider)
     d->key = PrivateKey();
     d->wasBlocking = d->blocking;
     d->k = static_cast<Ed25519Context *>(getContext(QStringLiteral("ed25519"), provider));
-    if (!d->k)
+    if (!d->k) {
+        d->unavailable();
         return PrivateKey();
+    }
 
     d->dest = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), d->k->provider()));
     if (!d->dest) {
-        delete d->k;
-        d->k = nullptr;
+        d->unavailable();
         return PrivateKey();
     }
 
@@ -1310,12 +1377,13 @@ PrivateKey KeyGenerator::createDSA(const DLGroup &domain, const QString &provide
     d->key         = PrivateKey();
     d->wasBlocking = d->blocking;
     d->k           = static_cast<DSAContext *>(getContext(QStringLiteral("dsa"), provider));
-    if (!d->k)
+    if (!d->k) {
+        d->unavailable();
         return PrivateKey();
+    }
     d->dest = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), d->k->provider()));
     if (!d->dest) {
-        delete d->k;
-        d->k = nullptr;
+        d->unavailable();
         return PrivateKey();
     }
 
@@ -1340,7 +1408,15 @@ PrivateKey KeyGenerator::createDH(const DLGroup &domain, const QString &provider
     d->key         = PrivateKey();
     d->wasBlocking = d->blocking;
     d->k           = static_cast<DHContext *>(getContext(QStringLiteral("dh"), provider));
-    d->dest        = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), d->k->provider()));
+    if (!d->k) {
+        d->unavailable();
+        return PrivateKey();
+    }
+    d->dest = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), d->k->provider()));
+    if (!d->dest) {
+        d->unavailable();
+        return PrivateKey();
+    }
 
     if (!d->blocking) {
         d->k->moveToThread(thread());
@@ -1383,6 +1459,8 @@ DLGroup KeyGenerator::createDLGroup(QCA::DLGroupSet set, const QString &provider
             d->dc->fetchGroup(set, true);
             d->done_group();
         }
+    } else {
+        d->unavailable();
     }
 
     return d->group;
@@ -1411,6 +1489,10 @@ RSAPublicKey::RSAPublicKey(const BigInteger &n, const BigInteger &e, const QStri
         return;
     }
     PKeyContext *c = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), k->provider()));
+    if (!c) {
+        delete k;
+        return;
+    }
     c->setKey(k);
     change(c);
 }
@@ -1422,11 +1504,15 @@ RSAPublicKey::RSAPublicKey(const RSAPrivateKey &k)
 
 BigInteger RSAPublicKey::n() const
 {
+    if (isNull())
+        return {};
     return static_cast<const RSAContext *>(static_cast<const PKeyContext *>(context())->key())->n();
 }
 
 BigInteger RSAPublicKey::e() const
 {
+    if (isNull())
+        return {};
     return static_cast<const RSAContext *>(static_cast<const PKeyContext *>(context())->key())->e();
 }
 
@@ -1453,32 +1539,46 @@ RSAPrivateKey::RSAPrivateKey(const BigInteger &n,
         return;
     }
     PKeyContext *c = static_cast<PKeyContext *>(getContext(QStringLiteral("pkey"), k->provider()));
+    if (!c) {
+        delete k;
+        return;
+    }
     c->setKey(k);
     change(c);
 }
 
 BigInteger RSAPrivateKey::n() const
 {
+    if (isNull())
+        return {};
     return static_cast<const RSAContext *>(static_cast<const PKeyContext *>(context())->key())->n();
 }
 
 BigInteger RSAPrivateKey::e() const
 {
+    if (isNull())
+        return {};
     return static_cast<const RSAContext *>(static_cast<const PKeyContext *>(context())->key())->e();
 }
 
 BigInteger RSAPrivateKey::p() const
 {
+    if (isNull())
+        return {};
     return static_cast<const RSAContext *>(static_cast<const PKeyContext *>(context())->key())->p();
 }
 
 BigInteger RSAPrivateKey::q() const
 {
+    if (isNull())
+        return {};
     return static_cast<const RSAContext *>(static_cast<const PKeyContext *>(context())->key())->q();
 }
 
 BigInteger RSAPrivateKey::d() const
 {
+    if (isNull())
+        return {};
     return static_cast<const RSAContext *>(static_cast<const PKeyContext *>(context())->key())->d();
 }
 
@@ -1515,11 +1615,15 @@ DSAPublicKey::DSAPublicKey(const DSAPrivateKey &k)
 
 DLGroup DSAPublicKey::domain() const
 {
+    if (isNull())
+        return {};
     return static_cast<const DSAContext *>(static_cast<const PKeyContext *>(context())->key())->domain();
 }
 
 BigInteger DSAPublicKey::y() const
 {
+    if (isNull())
+        return {};
     return static_cast<const DSAContext *>(static_cast<const PKeyContext *>(context())->key())->y();
 }
 
@@ -1551,16 +1655,22 @@ DSAPrivateKey::DSAPrivateKey(const DLGroup &domain, const BigInteger &y, const B
 
 DLGroup DSAPrivateKey::domain() const
 {
+    if (isNull())
+        return {};
     return static_cast<const DSAContext *>(static_cast<const PKeyContext *>(context())->key())->domain();
 }
 
 BigInteger DSAPrivateKey::y() const
 {
+    if (isNull())
+        return {};
     return static_cast<const DSAContext *>(static_cast<const PKeyContext *>(context())->key())->y();
 }
 
 BigInteger DSAPrivateKey::x() const
 {
+    if (isNull())
+        return {};
     return static_cast<const DSAContext *>(static_cast<const PKeyContext *>(context())->key())->x();
 }
 
@@ -1600,11 +1710,15 @@ DHPublicKey::DHPublicKey(const DHPrivateKey &k)
 
 DLGroup DHPublicKey::domain() const
 {
+    if (isNull())
+        return {};
     return static_cast<const DHContext *>(static_cast<const PKeyContext *>(context())->key())->domain();
 }
 
 BigInteger DHPublicKey::y() const
 {
+    if (isNull())
+        return {};
     return static_cast<const DHContext *>(static_cast<const PKeyContext *>(context())->key())->y();
 }
 
@@ -1639,16 +1753,22 @@ DHPrivateKey::DHPrivateKey(const DLGroup &domain, const BigInteger &y, const Big
 
 DLGroup DHPrivateKey::domain() const
 {
+    if (isNull())
+        return {};
     return static_cast<const DHContext *>(static_cast<const PKeyContext *>(context())->key())->domain();
 }
 
 BigInteger DHPrivateKey::y() const
 {
+    if (isNull())
+        return {};
     return static_cast<const DHContext *>(static_cast<const PKeyContext *>(context())->key())->y();
 }
 
 BigInteger DHPrivateKey::x() const
 {
+    if (isNull())
+        return {};
     return static_cast<const DHContext *>(static_cast<const PKeyContext *>(context())->key())->x();
 }
 

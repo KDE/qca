@@ -42,6 +42,7 @@ class KeyGenUnitTest : public QObject
 private Q_SLOTS:
     void initTestCase();
     void cleanupTestCase();
+    void unavailableKeys();
     void testRSA();
     void testDSA();
     void testDH();
@@ -358,6 +359,52 @@ void KeyGenUnitTest::openSSLSerialization()
     QCOMPARE(result, QCA::ConvertGood);
     QVERIFY(!recovered.isNull());
     QVERIFY(recovered.toDER() == privateDER);
+}
+
+void KeyGenUnitTest::unavailableKeys()
+{
+    QCA::PrivateKey key;
+    QVERIFY(key.isNull());
+    QVERIFY(!key.isRSA());
+    QVERIFY(!key.canSign());
+    QVERIFY(!key.canExport());
+    QCOMPARE(key.bitSize(), 0);
+    QVERIFY(key.signMessage(QByteArray("message"), QCA::EMSA3_SHA256).isEmpty());
+    QVERIFY(key.toDER().isEmpty());
+    QVERIFY(key.toPEM().isEmpty());
+    QCA::PublicKey pub;
+    QVERIFY(!pub.canVerify());
+    QVERIFY(!pub.verifyMessage(QByteArray("message"), QByteArray(), QCA::EMSA3_SHA256));
+    QVERIFY(pub.toDER().isEmpty());
+    class MissingProvider : public QCA::Provider
+    {
+    public:
+        int qcaVersion() const override { return QCA_VERSION; }
+        QString name() const override { return QStringLiteral("test-missing-key-context"); }
+        QStringList features() const override
+        {
+            return {QStringLiteral("dh"), QStringLiteral("rsa"), QStringLiteral("pkey")};
+        }
+        Context *createContext(const QString &) override { return nullptr; }
+    };
+    const QString provider = QStringLiteral("test-missing-key-context");
+    QVERIFY(QCA::insertProvider(new MissingProvider));
+    {
+        QCA::KeyGenerator generator;
+        QVERIFY(generator.createRSA(2048, 65537, provider).isNull());
+        QVERIFY(!generator.isBusy());
+        generator.setBlockingEnabled(false);
+        QSignalSpy finished(&generator, &QCA::KeyGenerator::finished);
+        QVERIFY(generator.createDH(QCA::DLGroup(), provider).isNull());
+        QVERIFY(generator.isBusy());
+        QTRY_COMPARE(finished.count(), 1);
+        QVERIFY(!generator.isBusy());
+        QVERIFY(generator.key().isNull());
+        QCA::ConvertResult result = QCA::ConvertGood;
+        QVERIFY(QCA::PublicKey::fromDER(QByteArray("invalid"), &result, provider).isNull());
+        QCOMPARE(result, QCA::ErrorDecode);
+    }
+    QVERIFY(QCA::unloadProvider(provider));
 }
 
 QTEST_MAIN(KeyGenUnitTest)

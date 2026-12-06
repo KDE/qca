@@ -31,6 +31,7 @@
 #include <QRegularExpression>
 #endif
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QTextStream>
 #include <QUrl>
 
@@ -67,7 +68,12 @@ static bool get_pkcs12_der(const QByteArray  &der,
     PKeyContext         *kc = nullptr;
 
     PKCS12Context *pix = static_cast<PKCS12Context *>(getContext(QStringLiteral("pkcs12"), provider));
-    ConvertResult  r   = pix->fromPKCS12(der, passphrase, &_name, &list, &kc);
+    if (!pix) {
+        if (result)
+            *result = ErrorDecode;
+        return false;
+    }
+    ConvertResult r = pix->fromPKCS12(der, passphrase, &_name, &list, &kc);
 
     // error converting without passphrase?  maybe a passphrase is needed
     if (use_asker_fallback(r) && passphrase.isEmpty()) {
@@ -1486,7 +1492,7 @@ Certificate::Certificate(const CertificateOptions &opts, const PrivateKey &key, 
     : d(new Private)
 {
     CertContext *c = static_cast<CertContext *>(getContext(QStringLiteral("cert"), provider));
-    if (c->createSelfSigned(opts, *(static_cast<const PKeyContext *>(key.context()))))
+    if (c && !key.isNull() && c->createSelfSigned(opts, *(static_cast<const PKeyContext *>(key.context()))))
         change(c);
     else
         delete c;
@@ -1516,11 +1522,15 @@ bool Certificate::isNull() const
 
 QDateTime Certificate::notValidBefore() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->start;
 }
 
 QDateTime Certificate::notValidAfter() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->end;
 }
 
@@ -1531,6 +1541,8 @@ CertificateInfo Certificate::subjectInfo() const
 
 CertificateInfoOrdered Certificate::subjectInfoOrdered() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->subject;
 }
 
@@ -1541,31 +1553,43 @@ CertificateInfo Certificate::issuerInfo() const
 
 CertificateInfoOrdered Certificate::issuerInfoOrdered() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->issuer;
 }
 
 Constraints Certificate::constraints() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->constraints;
 }
 
 QStringList Certificate::policies() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->policies;
 }
 
 QStringList Certificate::crlLocations() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->crlLocations;
 }
 
 QStringList Certificate::issuerLocations() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->issuerLocations;
 }
 
 QStringList Certificate::ocspLocations() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->ocspLocations;
 }
 
@@ -1576,11 +1600,15 @@ QString Certificate::commonName() const
 
 BigInteger Certificate::serialNumber() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->serial;
 }
 
 PublicKey Certificate::subjectPublicKey() const
 {
+    if (isNull())
+        return {};
     PKeyContext *c = static_cast<const CertContext *>(context())->subjectPublicKey();
     PublicKey    key;
     key.change(c);
@@ -1589,37 +1617,49 @@ PublicKey Certificate::subjectPublicKey() const
 
 bool Certificate::isCA() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->isCA;
 }
 
 bool Certificate::isSelfSigned() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->isSelfSigned;
 }
 
 bool Certificate::isIssuerOf(const Certificate &other) const
 {
     const CertContext *cc = static_cast<const CertContext *>(other.context());
-    return static_cast<const CertContext *>(context())->isIssuerOf(cc);
+    return !isNull() && !other.isNull() && static_cast<const CertContext *>(context())->isIssuerOf(cc);
 }
 
 int Certificate::pathLimit() const
 {
+    if (isNull())
+        return -1;
     return static_cast<const CertContext *>(context())->props()->pathLimit;
 }
 
 SignatureAlgorithm Certificate::signatureAlgorithm() const
 {
+    if (isNull())
+        return SignatureUnknown;
     return static_cast<const CertContext *>(context())->props()->sigalgo;
 }
 
 QByteArray Certificate::subjectKeyId() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->subjectId;
 }
 
 QByteArray Certificate::issuerKeyId() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->props()->issuerId;
 }
 
@@ -1628,6 +1668,8 @@ Validity Certificate::validate(const CertificateCollection &trusted,
                                UsageMode                    u,
                                ValidateFlags                vf) const
 {
+    if (isNull())
+        return ErrorValidityUnknown;
     const QList<Certificate> issuers = trusted.certificates() + untrusted.certificates();
     CertificateChain         chain;
     chain += *this;
@@ -1647,30 +1689,38 @@ QByteArray Certificate::fingerprint(const QString &hashType) const
     if (!hash.context())
         return {};
 
-    hash.update(toDER());
+    const auto der = toDER();
+    if (der.isEmpty())
+        return {};
+    hash.update(der);
     return hash.final().toByteArray();
 }
 
 QByteArray Certificate::toDER() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->toDER();
 }
 
 QString Certificate::toPEM() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CertContext *>(context())->toPEM();
 }
 
 bool Certificate::toPEMFile(const QString &fileName) const
 {
-    return stringToFile(fileName, toPEM());
+    const auto pem = toPEM();
+    return !pem.isEmpty() && stringToFile(fileName, pem);
 }
 
 Certificate Certificate::fromDER(const QByteArray &a, ConvertResult *result, const QString &provider)
 {
     Certificate   c;
     CertContext  *cc = static_cast<CertContext *>(getContext(QStringLiteral("cert"), provider));
-    ConvertResult r  = cc->fromDER(a);
+    ConvertResult r  = cc ? cc->fromDER(a) : ErrorDecode;
     if (result)
         *result = r;
     if (r == ConvertGood)
@@ -1684,7 +1734,7 @@ Certificate Certificate::fromPEM(const QString &s, ConvertResult *result, const 
 {
     Certificate   c;
     CertContext  *cc = static_cast<CertContext *>(getContext(QStringLiteral("cert"), provider));
-    ConvertResult r  = cc->fromPEM(s);
+    ConvertResult r  = cc ? cc->fromPEM(s) : ErrorDecode;
     if (result)
         *result = r;
     if (r == ConvertGood)
@@ -1709,6 +1759,8 @@ Certificate Certificate::fromPEMFile(const QString &fileName, ConvertResult *res
 // for all else, check in dNSName, then commonName
 bool Certificate::matchesHostName(const QString &host) const
 {
+    if (isNull())
+        return false;
     const QByteArray ipaddr = ipaddr_str2bin(host);
     if (!ipaddr.isEmpty()) // ip address
     {
@@ -1781,6 +1833,8 @@ Validity Certificate::chain_validate(const CertificateChain      &chain,
                                      UsageMode                    u,
                                      ValidateFlags                vf) const
 {
+    if (isNull())
+        return ErrorValidityUnknown;
     QList<CertContext *> chain_list;
     QList<CertContext *> trusted_list;
     QList<CRLContext *>  crl_list;
@@ -1791,14 +1845,20 @@ Validity Certificate::chain_validate(const CertificateChain      &chain,
 
     for (int n = 0; n < chain_certs.count(); ++n) {
         CertContext *c = static_cast<CertContext *>(chain_certs[n].context());
+        if (!c)
+            return ErrorValidityUnknown;
         chain_list += c;
     }
     for (int n = 0; n < trusted_certs.count(); ++n) {
         CertContext *c = static_cast<CertContext *>(trusted_certs[n].context());
+        if (!c)
+            return ErrorValidityUnknown;
         trusted_list += c;
     }
     for (int n = 0; n < crls.count(); ++n) {
         CRLContext *c = static_cast<CRLContext *>(crls[n].context());
+        if (!c)
+            return ErrorValidityUnknown;
         crl_list += c;
     }
 
@@ -1810,6 +1870,11 @@ Certificate::chain_complete(const CertificateChain &chain, const QList<Certifica
 {
     CertificateChain   out;
     QList<Certificate> pool = issuers + chain.mid(1);
+    if (chain.isEmpty() || chain.first().isNull()) {
+        if (result)
+            *result = ErrorValidityUnknown;
+        return out;
+    }
     out += chain.first();
     if (result)
         *result = ValidityGood;
@@ -1876,7 +1941,7 @@ CertificateRequest::CertificateRequest(const CertificateOptions &opts, const Pri
     : d(new Private)
 {
     CSRContext *c = static_cast<CSRContext *>(getContext(QStringLiteral("csr"), provider));
-    if (c->createRequest(opts, *(static_cast<const PKeyContext *>(key.context()))))
+    if (c && !key.isNull() && c->createRequest(opts, *(static_cast<const PKeyContext *>(key.context()))))
         change(c);
     else
         delete c;
@@ -1907,7 +1972,7 @@ bool CertificateRequest::isNull() const
 bool CertificateRequest::canUseFormat(CertificateRequestFormat f, const QString &provider)
 {
     CSRContext *c  = static_cast<CSRContext *>(getContext(QStringLiteral("csr"), provider));
-    bool        ok = c->canUseFormat(f);
+    bool        ok = c && c->canUseFormat(f);
     delete c;
     return ok;
 }
@@ -1926,21 +1991,29 @@ CertificateInfo CertificateRequest::subjectInfo() const
 
 CertificateInfoOrdered CertificateRequest::subjectInfoOrdered() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CSRContext *>(context())->props()->subject;
 }
 
 Constraints CertificateRequest::constraints() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CSRContext *>(context())->props()->constraints;
 }
 
 QStringList CertificateRequest::policies() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CSRContext *>(context())->props()->policies;
 }
 
 PublicKey CertificateRequest::subjectPublicKey() const
 {
+    if (isNull())
+        return {};
     PKeyContext *c = static_cast<const CSRContext *>(context())->subjectPublicKey();
     PublicKey    key;
     key.change(c);
@@ -1949,21 +2022,29 @@ PublicKey CertificateRequest::subjectPublicKey() const
 
 bool CertificateRequest::isCA() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CSRContext *>(context())->props()->isCA;
 }
 
 int CertificateRequest::pathLimit() const
 {
+    if (isNull())
+        return -1;
     return static_cast<const CSRContext *>(context())->props()->pathLimit;
 }
 
 QString CertificateRequest::challenge() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CSRContext *>(context())->props()->challenge;
 }
 
 SignatureAlgorithm CertificateRequest::signatureAlgorithm() const
 {
+    if (isNull())
+        return SignatureUnknown;
     return static_cast<const CSRContext *>(context())->props()->sigalgo;
 }
 
@@ -1983,24 +2064,29 @@ bool CertificateRequest::operator==(const CertificateRequest &otherCsr) const
 
 QByteArray CertificateRequest::toDER() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CSRContext *>(context())->toDER();
 }
 
 QString CertificateRequest::toPEM() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CSRContext *>(context())->toPEM();
 }
 
 bool CertificateRequest::toPEMFile(const QString &fileName) const
 {
-    return stringToFile(fileName, toPEM());
+    const auto pem = toPEM();
+    return !pem.isEmpty() && stringToFile(fileName, pem);
 }
 
 CertificateRequest CertificateRequest::fromDER(const QByteArray &a, ConvertResult *result, const QString &provider)
 {
     CertificateRequest c;
     CSRContext        *csr = static_cast<CSRContext *>(getContext(QStringLiteral("csr"), provider));
-    ConvertResult      r   = csr->fromDER(a);
+    ConvertResult      r   = csr ? csr->fromDER(a) : ErrorDecode;
     if (result)
         *result = r;
     if (r == ConvertGood)
@@ -2014,7 +2100,7 @@ CertificateRequest CertificateRequest::fromPEM(const QString &s, ConvertResult *
 {
     CertificateRequest c;
     CSRContext        *csr = static_cast<CSRContext *>(getContext(QStringLiteral("csr"), provider));
-    ConvertResult      r   = csr->fromPEM(s);
+    ConvertResult      r   = csr ? csr->fromPEM(s) : ErrorDecode;
     if (result)
         *result = r;
     if (r == ConvertGood)
@@ -2038,6 +2124,8 @@ CertificateRequest::fromPEMFile(const QString &fileName, ConvertResult *result, 
 
 QString CertificateRequest::toString() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CSRContext *>(context())->toSPKAC();
 }
 
@@ -2045,7 +2133,7 @@ CertificateRequest CertificateRequest::fromString(const QString &s, ConvertResul
 {
     CertificateRequest c;
     CSRContext        *csr = static_cast<CSRContext *>(getContext(QStringLiteral("csr"), provider));
-    ConvertResult      r   = csr->fromSPKAC(s);
+    ConvertResult      r   = csr ? csr->fromSPKAC(s) : ErrorDecode;
     if (result)
         *result = r;
     if (r == ConvertGood)
@@ -2204,46 +2292,64 @@ CertificateInfo CRL::issuerInfo() const
 
 CertificateInfoOrdered CRL::issuerInfoOrdered() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CRLContext *>(context())->props()->issuer;
 }
 
 int CRL::number() const
 {
+    if (isNull())
+        return -1;
     return static_cast<const CRLContext *>(context())->props()->number;
 }
 
 QDateTime CRL::thisUpdate() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CRLContext *>(context())->props()->thisUpdate;
 }
 
 QDateTime CRL::nextUpdate() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CRLContext *>(context())->props()->nextUpdate;
 }
 
 QList<CRLEntry> CRL::revoked() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CRLContext *>(context())->props()->revoked;
 }
 
 SignatureAlgorithm CRL::signatureAlgorithm() const
 {
+    if (isNull())
+        return SignatureUnknown;
     return static_cast<const CRLContext *>(context())->props()->sigalgo;
 }
 
 QByteArray CRL::issuerKeyId() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CRLContext *>(context())->props()->issuerId;
 }
 
 QByteArray CRL::toDER() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CRLContext *>(context())->toDER();
 }
 
 QString CRL::toPEM() const
 {
+    if (isNull())
+        return {};
     return static_cast<const CRLContext *>(context())->toPEM();
 }
 
@@ -2302,7 +2408,8 @@ CRL CRL::fromPEMFile(const QString &fileName, ConvertResult *result, const QStri
 
 bool CRL::toPEMFile(const QString &fileName) const
 {
-    return stringToFile(fileName, toPEM());
+    const auto pem = toPEM();
+    return !pem.isEmpty() && stringToFile(fileName, pem);
 }
 
 void CRL::change(CRLContext *c)
@@ -2424,40 +2531,58 @@ bool CertificateCollection::canUsePKCS7(const QString &provider)
 
 bool CertificateCollection::toFlatTextFile(const QString &fileName)
 {
-    QFile f(fileName);
-    if (!f.open(QFile::WriteOnly))
+    QSaveFile f(fileName);
+    if (!f.open(QIODevice::WriteOnly))
         return false;
 
     QTextStream ts(&f);
-    int         n;
-    for (n = 0; n < d->certs.count(); ++n)
-        ts << d->certs[n].toPEM();
-    for (n = 0; n < d->crls.count(); ++n)
-        ts << d->crls[n].toPEM();
-    return true;
+    for (const auto &cert : d->certs) {
+        const auto pem = cert.toPEM();
+        if (pem.isEmpty())
+            return false;
+        ts << pem;
+    }
+    for (const auto &crl : d->crls) {
+        const auto pem = crl.toPEM();
+        if (pem.isEmpty())
+            return false;
+        ts << pem;
+    }
+    ts.flush();
+    return ts.status() == QTextStream::Ok && f.commit();
 }
 
 bool CertificateCollection::toPKCS7File(const QString &fileName, const QString &provider)
 {
     CertCollectionContext *col =
         static_cast<CertCollectionContext *>(getContext(QStringLiteral("certcollection"), provider));
+    if (!col)
+        return false;
 
     QList<CertContext *> cert_list;
     QList<CRLContext *>  crl_list;
     int                  n;
     for (n = 0; n < d->certs.count(); ++n) {
         CertContext *c = static_cast<CertContext *>(d->certs[n].context());
+        if (!c) {
+            delete col;
+            return false;
+        }
         cert_list += c;
     }
     for (n = 0; n < d->crls.count(); ++n) {
         CRLContext *c = static_cast<CRLContext *>(d->crls[n].context());
+        if (!c) {
+            delete col;
+            return false;
+        }
         crl_list += c;
     }
 
     const QByteArray result = col->toPKCS7(cert_list, crl_list);
     delete col;
 
-    return arrayToFile(fileName, result);
+    return !result.isEmpty() && arrayToFile(fileName, result);
 }
 
 CertificateCollection
@@ -2510,7 +2635,7 @@ CertificateCollection::fromPKCS7File(const QString &fileName, ConvertResult *res
     QList<CRLContext *>    crl_list;
     CertCollectionContext *col =
         static_cast<CertCollectionContext *>(getContext(QStringLiteral("certcollection"), provider));
-    ConvertResult r = col->fromPKCS7(der, &cert_list, &crl_list);
+    ConvertResult r = col ? col->fromPKCS7(der, &cert_list, &crl_list) : ErrorDecode;
     delete col;
 
     if (result)
@@ -2537,8 +2662,13 @@ CertificateCollection::fromPKCS7File(const QString &fileName, ConvertResult *res
 CertificateAuthority::CertificateAuthority(const Certificate &cert, const PrivateKey &key, const QString &provider)
     : Algorithm(QStringLiteral("ca"), provider)
 {
-    static_cast<CAContext *>(context())->setup(*(static_cast<const CertContext *>(cert.context())),
-                                               *(static_cast<const PKeyContext *>(key.context())));
+    auto *ctx = static_cast<CAContext *>(context());
+    if (!ctx || cert.isNull() || key.isNull()) {
+        change(nullptr);
+        return;
+    }
+    ctx->setup(*(static_cast<const CertContext *>(cert.context())),
+               *(static_cast<const PKeyContext *>(key.context())));
 }
 
 CertificateAuthority::CertificateAuthority(const CertificateAuthority &from)
@@ -2559,13 +2689,16 @@ CertificateAuthority &CertificateAuthority::operator=(const CertificateAuthority
 Certificate CertificateAuthority::certificate() const
 {
     Certificate c;
-    c.change(static_cast<const CAContext *>(context())->certificate());
+    if (auto *ctx = static_cast<const CAContext *>(context()))
+        c.change(ctx->certificate());
     return c;
 }
 
 Certificate CertificateAuthority::signRequest(const CertificateRequest &req, const QDateTime &notValidAfter) const
 {
-    Certificate  c;
+    Certificate c;
+    if (!context() || req.isNull())
+        return c;
     CertContext *cc = static_cast<const CAContext *>(context())->signRequest(
         *(static_cast<const CSRContext *>(req.context())), notValidAfter);
     if (cc)
@@ -2575,7 +2708,9 @@ Certificate CertificateAuthority::signRequest(const CertificateRequest &req, con
 
 CRL CertificateAuthority::createCRL(const QDateTime &nextUpdate) const
 {
-    CRL         crl;
+    CRL crl;
+    if (!context())
+        return crl;
     CRLContext *cc = static_cast<const CAContext *>(context())->createCRL(nextUpdate);
     if (cc)
         crl.change(cc);
@@ -2584,7 +2719,9 @@ CRL CertificateAuthority::createCRL(const QDateTime &nextUpdate) const
 
 CRL CertificateAuthority::updateCRL(const CRL &crl, const QList<CRLEntry> &entries, const QDateTime &nextUpdate) const
 {
-    CRL         new_crl;
+    CRL new_crl;
+    if (!context() || crl.isNull())
+        return new_crl;
     CRLContext *cc = static_cast<const CAContext *>(context())->updateCRL(
         *(static_cast<const CRLContext *>(crl.context())), entries, nextUpdate);
     if (cc)
@@ -2662,11 +2799,17 @@ void KeyBundle::setCertificateChainAndKey(const CertificateChain &c, const Priva
 
 QByteArray KeyBundle::toArray(const SecureArray &passphrase, const QString &provider) const
 {
-    PKCS12Context *pix = static_cast<PKCS12Context *>(getContext(QStringLiteral("pkcs12"), provider));
-
+    if (d->chain.isEmpty() || d->key.isNull())
+        return {};
     QList<const CertContext *> list;
-    for (int n = 0; n < d->chain.count(); ++n)
+    for (int n = 0; n < d->chain.count(); ++n) {
+        if (d->chain[n].isNull())
+            return {};
         list.append(static_cast<const CertContext *>(d->chain[n].context()));
+    }
+    PKCS12Context *pix = static_cast<PKCS12Context *>(getContext(QStringLiteral("pkcs12"), provider));
+    if (!pix)
+        return {};
     const QByteArray buf =
         pix->toPKCS12(d->name, list, *(static_cast<const PKeyContext *>(d->key.context())), passphrase);
     delete pix;
@@ -2676,7 +2819,8 @@ QByteArray KeyBundle::toArray(const SecureArray &passphrase, const QString &prov
 
 bool KeyBundle::toFile(const QString &fileName, const SecureArray &passphrase, const QString &provider) const
 {
-    return arrayToFile(fileName, toArray(passphrase, provider));
+    const auto der = toArray(passphrase, provider);
+    return !der.isEmpty() && arrayToFile(fileName, der);
 }
 
 KeyBundle
@@ -2740,69 +2884,90 @@ bool PGPKey::isNull() const
 
 QString PGPKey::keyId() const
 {
+    if (isNull())
+        return {};
     return static_cast<const PGPKeyContext *>(context())->props()->keyId;
 }
 
 QString PGPKey::primaryUserId() const
 {
-    return static_cast<const PGPKeyContext *>(context())->props()->userIds.first();
+    return userIds().value(0);
 }
 
 QStringList PGPKey::userIds() const
 {
+    if (isNull())
+        return {};
     return static_cast<const PGPKeyContext *>(context())->props()->userIds;
 }
 
 bool PGPKey::isSecret() const
 {
+    if (isNull())
+        return {};
     return static_cast<const PGPKeyContext *>(context())->props()->isSecret;
 }
 
 QDateTime PGPKey::creationDate() const
 {
+    if (isNull())
+        return {};
     return static_cast<const PGPKeyContext *>(context())->props()->creationDate;
 }
 
 QDateTime PGPKey::expirationDate() const
 {
+    if (isNull())
+        return {};
     return static_cast<const PGPKeyContext *>(context())->props()->expirationDate;
 }
 
 QString PGPKey::fingerprint() const
 {
+    if (isNull())
+        return {};
     return static_cast<const PGPKeyContext *>(context())->props()->fingerprint;
 }
 
 bool PGPKey::inKeyring() const
 {
+    if (isNull())
+        return {};
     return static_cast<const PGPKeyContext *>(context())->props()->inKeyring;
 }
 
 bool PGPKey::isTrusted() const
 {
+    if (isNull())
+        return {};
     return static_cast<const PGPKeyContext *>(context())->props()->isTrusted;
 }
 
 QByteArray PGPKey::toArray() const
 {
+    if (isNull())
+        return {};
     return static_cast<const PGPKeyContext *>(context())->toBinary();
 }
 
 QString PGPKey::toString() const
 {
+    if (isNull())
+        return {};
     return static_cast<const PGPKeyContext *>(context())->toAscii();
 }
 
 bool PGPKey::toFile(const QString &fileName) const
 {
-    return stringToFile(fileName, toString());
+    const auto text = toString();
+    return !text.isEmpty() && stringToFile(fileName, text);
 }
 
 PGPKey PGPKey::fromArray(const QByteArray &a, ConvertResult *result, const QString &provider)
 {
     PGPKey         k;
     PGPKeyContext *kc = static_cast<PGPKeyContext *>(getContext(QStringLiteral("pgpkey"), provider));
-    ConvertResult  r  = kc->fromBinary(a);
+    ConvertResult  r  = kc ? kc->fromBinary(a) : ErrorDecode;
     if (result)
         *result = r;
     if (r == ConvertGood)
@@ -2816,7 +2981,7 @@ PGPKey PGPKey::fromString(const QString &s, ConvertResult *result, const QString
 {
     PGPKey         k;
     PGPKeyContext *kc = static_cast<PGPKeyContext *>(getContext(QStringLiteral("pgpkey"), provider));
-    ConvertResult  r  = kc->fromAscii(s);
+    ConvertResult  r  = kc ? kc->fromAscii(s) : ErrorDecode;
     if (result)
         *result = r;
     if (r == ConvertGood)
