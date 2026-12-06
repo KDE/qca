@@ -64,7 +64,12 @@ namespace QCA {
    static members - randomChar(), randomInt() and randomArray().
 
    \ingroup UserAPI
- */
+   \note A positive-size array request returns an empty array on failure.
+   Legacy scalar methods return zero on failure, which is indistinguishable
+   from a valid random value. Use the checked try methods when failure must
+   be detected, especially for cryptographic operations. The library does
+   not terminate the process or retry indefinitely on provider failure.
+*/
 class QCA_EXPORT Random : public Algorithm
 {
 public:
@@ -98,6 +103,7 @@ public:
        This method isn't normally required - you should use
        the static randomChar() method instead.
 
+       \warning Returns zero on failure. Use tryNextByte() to detect failure.
        \sa randomChar
     */
     uchar nextByte();
@@ -110,7 +116,8 @@ public:
 
        \param size the number of bytes to provide
 
-       \sa randomArray
+       \return Exactly size bytes on success, or an empty array on failure.
+       \sa randomArray, tryNextBytes
     */
     SecureArray nextBytes(int size);
 
@@ -124,6 +131,8 @@ myRandomChar = QCA::Random::randomChar();
        \endcode
 
        If you need a number of bytes, perhaps randomArray() may be of use.
+
+       \warning Returns zero on failure. Use tryRandomChar() to detect failure.
     */
     static uchar randomChar();
 
@@ -135,6 +144,8 @@ myRandomChar = QCA::Random::randomChar();
        \code
 myRandomInt = QCA::Random::randomInt();
        \endcode
+
+       \warning Returns zero on failure. Use tryRandomInt() to detect failure.
     */
     static int randomInt();
 
@@ -147,8 +158,41 @@ SecureArray arry = QCA::Random::randomArray(30);
        \endcode
 
        \param size the number of bytes to provide
+       \return Exactly size bytes on success, or an empty array on failure.
     */
     static SecureArray randomArray(int size);
+
+    /**
+       Generate a byte using this provider.
+       \return true on success; false on failure, with out set to zero.
+    */
+    [[nodiscard]] bool tryNextByte(uchar &out);
+
+    /**
+       Generate exactly size bytes using this provider.
+       Zero size succeeds with an empty array; negative size fails.
+       \return true on success; false on failure, with out cleared.
+    */
+    [[nodiscard]] bool tryNextBytes(int size, SecureArray &out);
+
+    /**
+       Generate a byte using the global provider.
+       \return true on success; false on failure, with out set to zero.
+    */
+    [[nodiscard]] static bool tryRandomChar(uchar &out);
+
+    /**
+       Generate an integer using the global provider.
+       \return true on success; false on failure, with out set to zero.
+    */
+    [[nodiscard]] static bool tryRandomInt(int &out);
+
+    /**
+       Generate exactly size bytes using the global provider.
+       Zero size succeeds with an empty array; negative size fails.
+       \return true on success; false on failure, with out cleared.
+    */
+    [[nodiscard]] static bool tryRandomArray(int size, SecureArray &out);
 
 private:
     class Private;

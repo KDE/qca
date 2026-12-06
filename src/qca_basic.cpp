@@ -114,8 +114,9 @@ static QStringList supportedMACTypes(const QString &provider)
 // Random
 //----------------------------------------------------------------------------
 Random::Random(const QString &provider)
-    : Algorithm(QStringLiteral("random"), provider)
 {
+    if (global_random_mutex())
+        change(QStringLiteral("random"), provider);
 }
 
 Random::Random(const Random &from)
@@ -135,33 +136,97 @@ Random &Random::operator=(const Random &from)
 
 uchar Random::nextByte()
 {
-    return (uchar)(nextBytes(1)[0]);
+    uchar out = 0;
+    (void)tryNextByte(out);
+    return out;
 }
 
 SecureArray Random::nextBytes(int size)
 {
-    return static_cast<RandomContext *>(context())->nextBytes(size);
+    SecureArray out;
+    (void)tryNextBytes(size, out);
+    return out;
+}
+
+bool Random::tryNextByte(uchar &out)
+{
+    SecureArray bytes;
+    if (!tryNextBytes(1, bytes)) {
+        out = 0;
+        return false;
+    }
+    out = static_cast<uchar>(bytes[0]);
+    return true;
+}
+
+bool Random::tryNextBytes(int size, SecureArray &out)
+{
+    out.clear();
+    if (size <= 0)
+        return size == 0;
+    auto *ctx = static_cast<RandomContext *>(context());
+    if (!ctx)
+        return false;
+    auto bytes = ctx->nextBytes(size);
+    if (bytes.size() != size)
+        return false;
+    out = bytes;
+    return true;
 }
 
 uchar Random::randomChar()
 {
-    QMutexLocker locker(global_random_mutex());
-    return global_random()->nextByte();
+    uchar out = 0;
+    (void)tryRandomChar(out);
+    return out;
 }
 
 int Random::randomInt()
 {
-    QMutexLocker      locker(global_random_mutex());
-    const SecureArray a = global_random()->nextBytes(sizeof(int));
-    int               x;
-    memcpy(&x, a.data(), a.size());
-    return x;
+    int out = 0;
+    (void)tryRandomInt(out);
+    return out;
 }
 
 SecureArray Random::randomArray(int size)
 {
-    QMutexLocker locker(global_random_mutex());
-    return global_random()->nextBytes(size);
+    SecureArray out;
+    (void)tryRandomArray(size, out);
+    return out;
+}
+
+bool Random::tryRandomChar(uchar &out)
+{
+    SecureArray bytes;
+    if (!tryRandomArray(1, bytes)) {
+        out = 0;
+        return false;
+    }
+    out = static_cast<uchar>(bytes[0]);
+    return true;
+}
+
+bool Random::tryRandomInt(int &out)
+{
+    SecureArray bytes;
+    if (!tryRandomArray(sizeof(out), bytes)) {
+        out = 0;
+        return false;
+    }
+    memcpy(&out, bytes.constData(), sizeof(out));
+    return true;
+}
+
+bool Random::tryRandomArray(int size, SecureArray &out)
+{
+    out.clear();
+    if (size <= 0)
+        return size == 0;
+    auto *mutex = global_random_mutex();
+    if (!mutex)
+        return false;
+    QMutexLocker locker(mutex);
+    return global_random()->tryNextBytes(size, out);
 }
 
 //----------------------------------------------------------------------------

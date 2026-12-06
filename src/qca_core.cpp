@@ -290,7 +290,7 @@ static bool global_check_load()
 
 QMutex *global_random_mutex()
 {
-    return &global->rng_mutex;
+    return global ? &global->rng_mutex : nullptr;
 }
 
 Random *global_random()
@@ -307,14 +307,12 @@ bool haveSecureMemory()
 
 bool haveSecureRandom()
 {
-    if (!global_check_load())
+    if (!global || !global_check_load())
         return false;
 
     QMutexLocker locker(global_random_mutex());
-    if (global_random()->provider()->name() != QLatin1String("default"))
-        return true;
-
-    return false;
+    const auto *provider = global_random()->provider();
+    return provider && provider->name() != QLatin1String("default");
 }
 
 bool isSupported(const QStringList &features, const QString &provider)
@@ -725,13 +723,19 @@ QVariantMap getProviderConfig_internal(Provider *p)
 
 QString globalRandomProvider()
 {
+    if (!global || !global_check_load())
+        return {};
     QMutexLocker locker(global_random_mutex());
-    return global_random()->provider()->name();
+    const auto *provider = global_random()->provider();
+    return provider ? provider->name() : QString();
 }
 
 void setGlobalRandomProvider(const QString &provider)
 {
-    QMutexLocker locker(global_random_mutex());
+    auto *mutex = global_random_mutex();
+    if (!mutex)
+        return;
+    QMutexLocker locker(mutex);
     delete global->rng;
     global->rng = new Random(provider);
 }

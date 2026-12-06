@@ -2246,14 +2246,11 @@ public:
 
     QCA::SecureArray nextBytes(int size) override
     {
+        if (size <= 0)
+            return {};
         QCA::SecureArray buf(size);
-        int              r;
-        // FIXME: loop while we don't have enough random bytes.
-        while (true) {
-            r = RAND_bytes((unsigned char *)(buf.data()), size);
-            if (r == 1)
-                break; // success
-        }
+        if (RAND_bytes(reinterpret_cast<unsigned char *>(buf.data()), size) != 1)
+            buf.clear();
         return buf;
     }
 };

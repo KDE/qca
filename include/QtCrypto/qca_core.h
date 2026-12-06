@@ -1311,6 +1311,9 @@ public:
 
        This is intended to be used as a random session key.
 
+       \warning On random generator failure the key is empty. Verify its size
+       before use, or generate bytes with Random::tryRandomArray().
+
        \param size the number of bytes for the key
     */
     SymmetricKey(int size);
@@ -1354,6 +1357,9 @@ public:
 
     /**
        Construct an initialization vector of the specified size
+
+       \warning On random generator failure the vector is empty. Verify its size
+       before use, or generate bytes with Random::tryRandomArray().
 
        \param size the length of the initialization vector, in bytes
     */
