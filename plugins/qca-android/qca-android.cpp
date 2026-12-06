@@ -12,6 +12,7 @@
 #include <cstring>
 #include <mutex>
 #include <memory>
+#include <limits>
 
 using namespace QCA;
 
@@ -166,23 +167,32 @@ struct RandomApi {
     bool valid() const { return cls && constructor && nextBytes; }
 };
 
-struct GcmApi {
-    JavaClass cipher, key, params;
-    jmethodID instance = nullptr, init = nullptr, doFinal = nullptr;
-    jmethodID keyConstructor = nullptr, paramsConstructor = nullptr;
-    GcmApi()
+// Cache the common Cipher methods once. Resolve the two parameter families
+// independently so unsupported GCM cannot disable CBC or CTR.
+struct CipherApi {
+    JavaClass cipher, key, gcmParams, ivParams;
+    jmethodID instance = nullptr, init = nullptr, doFinal = nullptr, update = nullptr;
+    jmethodID keyConstructor = nullptr, gcmConstructor = nullptr, ivConstructor = nullptr;
+    CipherApi()
     {
         Jni j;
         cipher.resolve(j, "javax/crypto/Cipher");
         key.resolve(j, "javax/crypto/spec/SecretKeySpec");
-        params.resolve(j, "javax/crypto/spec/GCMParameterSpec");
         instance = j.staticMethod(cipher, "getInstance", "(Ljava/lang/String;)Ljavax/crypto/Cipher;");
         init = j.method(cipher, "init", "(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V");
         doFinal = j.method(cipher, "doFinal", "([B)[B");
         keyConstructor = j.method(key, "<init>", "([BLjava/lang/String;)V");
-        paramsConstructor = j.method(params, "<init>", "(I[B)V");
+        Jni g;
+        gcmParams.resolve(g, "javax/crypto/spec/GCMParameterSpec");
+        gcmConstructor = g.method(gcmParams, "<init>", "(I[B)V");
+        Jni v;
+        ivParams.resolve(v, "javax/crypto/spec/IvParameterSpec");
+        ivConstructor = v.method(ivParams, "<init>", "([B)V");
+        update = v.method(cipher, "update", "([BII)[B");
     }
-    bool valid() const { return cipher && key && params && instance && init && doFinal && keyConstructor && paramsConstructor; }
+    bool valid() const { return cipher && key && instance && init && doFinal && keyConstructor; }
+    bool validGcm() const { return valid() && gcmParams && gcmConstructor; }
+    bool validStream() const { return valid() && ivParams && ivConstructor && update; }
 };
 
 // Resolve each family independently so an unavailable optional cipher cannot
@@ -190,7 +200,7 @@ struct GcmApi {
 struct JcaApi {
     DigestApi digest;
     RandomApi random;
-    GcmApi gcm;
+    CipherApi cipher;
 };
 
 // Erase the byte arrays owned by this bridge, including failed operations.
@@ -234,7 +244,7 @@ public:
     }
     bool read(SecureArray &out, int size, int offset = 0)
     {
-        if (!j.good || !value || !out.resize(size))
+        if (!j.good || !value || !out.resize(size) || out.size() != size)
             return false;
         if (size)
             j.env->GetByteArrayRegion(value, offset, size, reinterpret_cast<jbyte *>(out.data()));
@@ -518,25 +528,36 @@ private:
     jobject random = nullptr;
 };
 
-bool gcm(const GcmApi &api, bool encode, const SymmetricKey &key, const InitializationVector &iv,
+jobject initializeAes(Jni &j, const CipherApi &api, const char *transformation, Direction direction,
+                      const SymmetricKey &key, jobject params)
+{
+    if (!params)
+        return nullptr;
+    auto cipher = j.instance(api.cipher, api.instance, transformation);
+    JavaBytes keyBytes(j, key.size());
+    if (!cipher || !keyBytes.write(key.constData(), key.size()))
+        return nullptr;
+    auto aes = j.env->NewStringUTF("AES");
+    if (!j.check() || !aes)
+        return nullptr;
+    auto keyObject = j.create(api.key, api.keyConstructor, keyBytes.value, aes);
+    return keyObject && j.invoke(cipher, api.init, jint(direction == Encode ? 1 : 2), keyObject, params)
+        ? cipher : nullptr;
+}
+
+bool gcm(const CipherApi &api, bool encode, const SymmetricKey &key, const InitializationVector &iv,
          AuthTag &tag, const char *data, int size, SecureArray &out)
 {
     out.clear();
-    if (!api.valid())
+    if (!api.validGcm())
         return false;
     Jni j;
-    auto cipher = j.instance(api.cipher, api.instance, "AES/GCM/NoPadding");
-    JavaBytes keyBytes(j, key.size()), ivBytes(j, iv.size());
-    if (!cipher || !keyBytes.write(key.constData(), key.size()) || !ivBytes.write(iv.constData(), iv.size()))
+    JavaBytes ivBytes(j, iv.size());
+    if (!ivBytes.write(iv.constData(), iv.size()))
         return false;
-    auto aes = j.env->NewStringUTF("AES");
-    if (!j.check() || !aes)
-        return false;
-    auto keyObject = j.create(api.key, api.keyConstructor, keyBytes.value, aes);
-    auto params = j.create(api.params, api.paramsConstructor, jint(tag.size() * 8), ivBytes.value);
-    if (!keyObject || !params
-        || !j.invoke(cipher, api.init,
-                     jint(encode ? 1 : 2), keyObject, params))
+    auto params = j.create(api.gcmParams, api.gcmConstructor, jint(tag.size() * 8), ivBytes.value);
+    auto cipher = initializeAes(j, api, "AES/GCM/NoPadding", encode ? Encode : Decode, key, params);
+    if (!cipher)
         return false;
     JavaBytes input(j, size + (encode ? 0 : tag.size()));
     if (!input.write(data, size) || (!encode && !input.write(tag.constData(), tag.size(), size)))
@@ -560,7 +581,7 @@ bool gcm(const GcmApi &api, bool encode, const SymmetricKey &key, const Initiali
 class AndroidGcm : public CipherContext
 {
 public:
-    AndroidGcm(Provider *p, const QString &type, int keyBytes, const GcmApi &api)
+    AndroidGcm(Provider *p, const QString &type, int keyBytes, const CipherApi &api)
         : CipherContext(p, type), api(api), keyBytes(keyBytes) {}
     Context *clone() const override { return new AndroidGcm(*this); }
     KeyLength keyLength() const override { return KeyLength(keyBytes, keyBytes, 1); }
@@ -617,7 +638,7 @@ private:
     // Cipher is not cloneable in JCA. Bound the copy-on-write replay buffer
     // and never release GCM plaintext before authentication succeeds.
     static constexpr int maxMessage = 16 * 1024 * 1024;
-    const GcmApi &api;
+    const CipherApi &api;
     int keyBytes;
     int used = 0;
     bool encode = false, active = false;
@@ -625,6 +646,273 @@ private:
     InitializationVector iv;
     AuthTag authTag;
     SecureArray buffer;
+};
+
+enum class AesMode { Cbc, CbcPkcs7, Ctr };
+
+QString aesName(int bytes, AesMode mode)
+{
+    const char *suffix = mode == AesMode::Ctr ? "ctr" : mode == AesMode::Cbc ? "cbc" : "cbc-pkcs7";
+    return QStringLiteral("aes%1-%2").arg(bytes * 8).arg(QLatin1String(suffix));
+}
+
+jobject initCipher(Jni &j, const CipherApi &api, const char *transformation, Direction direction,
+                   const SymmetricKey &key, const SecureArray &iv)
+{
+    JavaBytes ivBytes(j, iv.size());
+    if (!ivBytes.write(iv.constData(), iv.size()))
+        return nullptr;
+    auto params = j.create(api.ivParams, api.ivConstructor, ivBytes.value);
+    return initializeAes(j, api, transformation, direction, key, params);
+}
+
+// Native JCA performs the actual chaining and counter-mode encryption.
+// Store only the restart point needed to reconstruct a non-cloneable Cipher:
+// CBC's previous ciphertext block or CTR's counter and byte offset. CBC
+// retains at most one block for alignment/padding; CTR emits every byte.
+class AndroidAes : public CipherContext
+{
+public:
+    AndroidAes(Provider *p, const QString &type, int keyBytes, AesMode mode, const CipherApi &api)
+        : CipherContext(p, type), api(api), keyBytes(keyBytes), mode(mode) {}
+    AndroidAes(const AndroidAes &other)
+        : CipherContext(other), api(other.api), keyBytes(other.keyBytes), mode(other.mode),
+          direction(other.direction), active(other.active), key(other.key),
+          pendingSize(other.pendingSize), ctrOffset(other.ctrOffset)
+    {
+        if (active && (!copyBuffer(chain, other.chain) || !copyBuffer(pending, other.pending)))
+            discard();
+    }
+    ~AndroidAes() override { discard(); }
+    Context *clone() const override { return new AndroidAes(*this); }
+    KeyLength keyLength() const override { return KeyLength(keyBytes, keyBytes, 1); }
+    int blockSize() const override { return mode == AesMode::Ctr ? 1 : block; }
+    AuthTag tag() const override { return {}; }
+
+    void setup(Direction dir, const SymmetricKey &newKey, const InitializationVector &iv,
+               const AuthTag &) override
+    {
+        discard();
+        if (!api.validStream() || newKey.size() != keyBytes || iv.size() != block)
+            return;
+        direction = dir;
+        key = newKey;
+        if (!copyBuffer(chain, iv) || (mode != AesMode::Ctr && !resizeBuffer(pending, block))) {
+            discard();
+            return;
+        }
+        Jni j;
+        active = ensureState(j);
+        if (!active)
+            discard();
+    }
+
+    bool update(const SecureArray &in, SecureArray *out) override
+    {
+        *out = SecureArray();
+        if (!active)
+            return false;
+        if (in.isEmpty())
+            return true;
+        Jni j;
+        if (!ensureState(j))
+            return fail(out);
+        if (mode == AesMode::Ctr) {
+            if (!resizeBuffer(*out, in.size()) || !process(j, in.constData(), in.size(), out->data()))
+                return fail(out);
+            return true;
+        }
+
+        if (in.size() > std::numeric_limits<int>::max() - pendingSize)
+            return fail(out);
+        const int total = pendingSize + in.size();
+        int count = total / block * block;
+        // Leave the final ciphertext block for native PKCS#7 validation.
+        if (mode == AesMode::CbcPkcs7 && direction == Decode && count == total)
+            count -= block;
+        if (!resizeBuffer(*out, count))
+            return fail(out);
+
+        int consumed = 0, produced = 0;
+        if (count && pendingSize) {
+            consumed = block - pendingSize;
+            if (consumed)
+                std::memcpy(pending.data() + pendingSize, in.constData(), consumed);
+            if (!process(j, pending.constData(), block, out->data()))
+                return fail(out);
+            // Retain the allocated block, not the consumed plaintext.
+            pending.fill(0);
+            pendingSize = 0;
+            produced = block;
+        }
+        const int direct = count - produced;
+        if (direct && !process(j, in.constData() + consumed, direct, out->data() + produced))
+            return fail(out);
+        consumed += direct;
+        const int tail = in.size() - consumed;
+        if (tail) {
+            // The alignment/hold-back calculation bounds this to one block.
+            if (tail > block - pendingSize)
+                return fail(out);
+            std::memcpy(pending.data() + pendingSize, in.constData() + consumed, tail);
+            pendingSize += tail;
+        }
+        return true;
+    }
+
+    bool final(SecureArray *out) override
+    {
+        *out = SecureArray();
+        bool ok = active;
+        if (ok) {
+            Jni j;
+            if (mode == AesMode::CbcPkcs7) {
+                // The streaming cipher processes complete unpadded blocks.
+                // Delegate padding and its validation to a native padded
+                // Cipher starting at the current chaining value.
+                ok = direction == Encode || pendingSize == block;
+                auto cipher = ok ? initCipher(j, api, "AES/CBC/PKCS5Padding", direction, key, chain) : nullptr;
+                JavaBytes input(j, pendingSize);
+                if (cipher && input.write(pending.constData(), pendingSize)) {
+                    JavaBytes result(j, static_cast<jbyteArray>(j.call(cipher, api.doFinal, input.value)));
+                    const int n = result.size();
+                    ok = (direction == Encode ? n == block : n >= 0 && n < block)
+                        && result.read(*out, n);
+                } else {
+                    ok = false;
+                }
+            } else {
+                ok = pendingSize == 0 && ensureState(j);
+                JavaBytes empty(j, 0);
+                if (ok && empty.value) {
+                    JavaBytes result(j, static_cast<jbyteArray>(j.call(state, api.doFinal, empty.value)));
+                    ok = result.size() == 0;
+                } else {
+                    ok = false;
+                }
+            }
+        }
+        discard();
+        if (!ok)
+            *out = SecureArray();
+        return ok;
+    }
+
+private:
+    static constexpr int block = 16;
+    static constexpr int chunk = 65536;
+
+    // SecureArray's initial allocation can fail without resize() reporting
+    // false. Check the actual size before every write to newly allocated data.
+    static bool resizeBuffer(SecureArray &buffer, int size)
+    {
+        return buffer.resize(size) && buffer.size() == size;
+    }
+
+    static bool copyBuffer(SecureArray &buffer, const SecureArray &source)
+    {
+        if (!resizeBuffer(buffer, source.size()))
+            return false;
+        if (!source.isEmpty())
+            std::memcpy(buffer.data(), source.constData(), source.size());
+        return true;
+    }
+
+    bool ensureState(Jni &j)
+    {
+        if (state)
+            return j.good;
+        state = j.retain(initCipher(j, api, mode == AesMode::Ctr ? "AES/CTR/NoPadding" : "AES/CBC/NoPadding",
+                                   direction, key, chain));
+        if (!state)
+            return false;
+        // A CTR clone may start inside a block. Advance the new native
+        // context by at most 15 zero bytes, never replay message history.
+        if (mode == AesMode::Ctr && ctrOffset) {
+            SecureArray zeros(ctrOffset), ignored(ctrOffset);
+            return zeros.size() == ctrOffset && ignored.size() == ctrOffset
+                && transform(j, zeros.constData(), ctrOffset, ignored.data());
+        }
+        return true;
+    }
+
+    bool transform(Jni &j, const char *in, int size, char *out)
+    {
+        JavaBytes input(j, std::min(size, chunk));
+        if (!input.value)
+            return false;
+        for (int offset = 0; offset < size;) {
+            const int n = std::min(size - offset, chunk);
+            if (!input.write(in + offset, n))
+                return false;
+            JavaBytes result(j, static_cast<jbyteArray>(j.call(state, api.update, input.value, jint(0), jint(n))));
+            // NoPadding must emit exactly the aligned CBC input or all
+            // CTR input. Never silently accept provider buffering.
+            if (result.size() != n)
+                return false;
+            j.env->GetByteArrayRegion(result.value, 0, n, reinterpret_cast<jbyte *>(out + offset));
+            if (!j.check())
+                return false;
+            offset += n;
+        }
+        return true;
+    }
+
+    bool process(Jni &j, const char *in, int size, char *out)
+    {
+        if (!transform(j, in, size, out))
+            return false;
+        if (mode == AesMode::Ctr) {
+            const auto position = quint64(ctrOffset) + quint64(size);
+            ctrOffset = int(position % block);
+            // JCA/OpenSSL CTR uses a 128-bit big-endian counter. Advance
+            // by the number of complete blocks, not once per AES block.
+            quint64 carry = position / block;
+            auto *counter = reinterpret_cast<unsigned char *>(chain.data());
+            for (int i = block - 1; i >= 0 && carry; --i) {
+                carry += counter[i];
+                counter[i] = static_cast<unsigned char>(carry);
+                carry >>= 8;
+            }
+        } else {
+            std::memcpy(chain.data(), (direction == Encode ? out : in) + size - block, block);
+        }
+        return true;
+    }
+
+    bool fail(SecureArray *out)
+    {
+        discard();
+        *out = SecureArray();
+        return false;
+    }
+
+    void discard()
+    {
+        if (state) {
+            Jni j;
+            if (j.env)
+                j.env->DeleteGlobalRef(state);
+            state = nullptr;
+        }
+        active = false;
+        key = SymmetricKey();
+        chain = SecureArray();
+        pending = SecureArray();
+        pendingSize = 0;
+        ctrOffset = 0;
+    }
+
+    const CipherApi &api;
+    int keyBytes;
+    AesMode mode;
+    Direction direction = Encode;
+    bool active = false;
+    SymmetricKey key;
+    SecureArray chain, pending;
+    int pendingSize = 0;
+    int ctrOffset = 0;
+    jobject state = nullptr;
 };
 
 QString gcmName(int bytes)
@@ -673,9 +961,26 @@ private:
             InitializationVector iv{SecureArray(12)};
             AuthTag tag(16);
             SecureArray encrypted, decrypted;
-            if (gcm(api->gcm, true, key, iv, tag, "", 0, encrypted)
-                && gcm(api->gcm, false, key, iv, tag, "", 0, decrypted))
+            if (gcm(api->cipher, true, key, iv, tag, "", 0, encrypted)
+                && gcm(api->cipher, false, key, iv, tag, "", 0, decrypted))
                 available << gcmName(size);
+            for (auto mode : {AesMode::Cbc, AesMode::CbcPkcs7, AesMode::Ctr}) {
+                const auto name = aesName(size, mode);
+                const InitializationVector blockIv{SecureArray(16)};
+                const SecureArray plain(mode == AesMode::Cbc ? 32 : 17, 0x5a);
+                AndroidAes enc(this, name, size, mode, api->cipher), dec(this, name, size, mode, api->cipher);
+                SecureArray head, tail, restored, last;
+                enc.setup(Encode, key, blockIv, {});
+                if (!enc.update(plain, &head) || !enc.final(&tail))
+                    continue;
+                head += tail;
+                dec.setup(Decode, key, blockIv, {});
+                if (dec.update(head, &restored) && dec.final(&last)) {
+                    restored += last;
+                    if (restored == plain)
+                        available << name;
+                }
+            }
         }
     }
 public:
@@ -698,9 +1003,13 @@ public:
             if (type == QStringLiteral("pbkdf2(%1)").arg(algorithm))
                 return new QcaPortable::HmacPbkdf2Context(this, algorithm, spec.size);
         }
-        for (int size : {16, 24, 32})
+        for (int size : {16, 24, 32}) {
             if (type == gcmName(size))
-                return new AndroidGcm(this, type, size, api->gcm);
+                return new AndroidGcm(this, type, size, api->cipher);
+            for (auto mode : {AesMode::Cbc, AesMode::CbcPkcs7, AesMode::Ctr})
+                if (type == aesName(size, mode))
+                    return new AndroidAes(this, type, size, mode, api->cipher);
+        }
         return nullptr;
     }
 private:

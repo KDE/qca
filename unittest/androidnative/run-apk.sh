@@ -55,7 +55,7 @@ for i in $(seq 1 60); do
     exit 1
   fi
   if grep -q QCA_ANDROID_NATIVE_PASS android-native.log; then
-    grep QCA_ANDROID_NATIVE_PASS android-native.log
+    grep -E 'QCA_ANDROID_NATIVE_(PASS|HASH_37B_NS|AES_NS)' android-native.log
     exit 0
   fi
   sleep 2
